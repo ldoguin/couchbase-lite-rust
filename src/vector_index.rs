@@ -250,7 +250,12 @@ impl IndexUpdater {
         unsafe {
             let mut err = CBLError::default();
             let ok = CBLIndexUpdater_Finish(self.cbl_ref, &mut err);
-            // Prevent Drop from double-releasing — the updater is consumed.
+            // Dropping the updater after `Finish` corrupts the heap (in about one run in three
+            // with extension 2.0.0), so `Drop` must not run.
+            //
+            // Observed with that extension on Windows: after a `Finish` the database's files stay
+            // open until the process ends (an update that is dropped without finishing doesn't do
+            // that), so they can't be deleted meanwhile.
             std::mem::forget(self);
             if ok { Ok(()) } else { failure(err) }
         }
