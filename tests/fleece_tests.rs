@@ -274,3 +274,29 @@ fn array_from_iterator() {
     assert_eq!(arr.count(), 2);
     assert_eq!(arr.get(0).as_string(), Some("value1"));
 }
+
+// put_data stores a Fleece data value (it used to store the bytes as a string).
+#[test]
+fn slot_put_data_stores_binary_data() {
+    init_logging();
+    let _leak_checker = LeakChecker::new();
+
+    // Not valid UTF-8, so it can't survive being treated as a string
+    let bytes: &[u8] = &[0x00, 0xff, 0xfe, 0x80, b'a', 0x00];
+    let mut dict = MutableDict::new();
+    dict.at("data").put_data(bytes);
+    dict.at("text").put_string("a string");
+    let mut array = MutableArray::new();
+    array.append().put_data(bytes);
+
+    let data = dict.get("data");
+    assert_eq!(data.get_type(), ValueType::Data);
+    assert_eq!(data.as_data(), Some(bytes));
+    assert!(data.as_string().is_none(), "binary data is not a string");
+    assert_eq!(dict.get("text").get_type(), ValueType::String);
+    assert_eq!(array.get(0).as_data(), Some(bytes));
+
+    // It survives a copy of the whole dict
+    let copy = MutableDict::from_dict(&dict.as_dict());
+    assert_eq!(copy.get("data").as_data(), Some(bytes));
+}

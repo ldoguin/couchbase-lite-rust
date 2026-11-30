@@ -23,8 +23,9 @@ use crate::{
         FLMutableArray, FLMutableArray_Append, FLMutableArray_Insert, FLMutableArray_IsChanged,
         FLMutableArray_New, FLMutableArray_Remove, FLMutableArray_Set, FLMutableDict,
         FLMutableDict_IsChanged, FLMutableDict_New, FLMutableDict_Remove, FLMutableDict_RemoveAll,
-        FLMutableDict_Set, FLSlot, FLSlot_SetBool, FLSlot_SetDouble, FLSlot_SetInt, FLSlot_SetNull,
-        FLSlot_SetString, FLSlot_SetValue, FLValue, FLValue_Release, FLValue_Retain,
+        FLMutableDict_Set, FLSlot, FLSlot_SetBool, FLSlot_SetData, FLSlot_SetDouble, FLSlot_SetInt,
+        FLSlot_SetNull, FLSlot_SetString, FLSlot_SetValue, FLValue, FLValue_Release,
+        FLValue_Retain,
     },
     fleece::{Array, ArrayIterator, Dict, DictIterator, DictKey, FleeceReference, Value},
 };
@@ -505,8 +506,9 @@ impl Slot<'_> {
         unsafe { FLSlot_SetString(self.get_ref(), from_str(value.as_ref()).get_ref()) }
     }
 
+    /// Stores binary data (a Fleece *data* value, not a string).
     pub fn put_data<DATA: AsRef<[u8]>>(self, value: DATA) {
-        unsafe { FLSlot_SetString(self.get_ref(), from_bytes(value.as_ref()).get_ref()) }
+        unsafe { FLSlot_SetData(self.get_ref(), from_bytes(value.as_ref()).get_ref()) }
     }
 
     pub fn put_value<VALUE: FleeceReference>(self, value: &VALUE) {

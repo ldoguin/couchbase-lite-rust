@@ -55,6 +55,15 @@ impl Database {
     ///
     /// The content stays in the database while a document references it; unreferenced content
     /// is removed when the database is compacted.
+    ///
+    /// # Log warning
+    ///
+    /// The first time a document referencing the blob is saved, Couchbase Lite logs a warning at
+    /// the `Database` domain: *"New blob instance looked up with digest … was not found; the blob
+    /// might have already been installed"*. It is expected and harmless: Couchbase Lite looks for a
+    /// new blob whose content the save has to install, and finds none because the content was
+    /// installed here, which is what makes a lost blob impossible. Raise the console log level
+    /// above `Warning` (see [`crate::logging`]) to hide it.
     pub fn create_blob(&self, data: &[u8], content_type: &str) -> Result<BlobRef> {
         let blob = unsafe {
             Blob {
