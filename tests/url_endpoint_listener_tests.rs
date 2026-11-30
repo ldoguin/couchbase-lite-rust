@@ -101,17 +101,15 @@ fn listener_fixed_port() {
             Err(_) => return, // port already in use — skip
         };
 
-        match listener.start() {
-            Ok(()) => {
-                assert_eq!(
-                    listener.port(),
-                    requested,
-                    "expected port {requested}, got {}",
-                    listener.port()
-                );
-                listener.stop();
-            }
-            Err(_) => {} // port in use — skip
+        // (a listener that can't start because the port is in use is skipped)
+        if listener.start().is_ok() {
+            assert_eq!(
+                listener.port(),
+                requested,
+                "expected port {requested}, got {}",
+                listener.port()
+            );
+            listener.stop();
         }
     });
 }

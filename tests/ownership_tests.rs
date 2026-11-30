@@ -144,7 +144,7 @@ fn replication_through_a_cloned_local_database_endpoint() {
             accept_parent_domain_cookies: false,
             accept_only_self_signed_server_certificate: false,
         },
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     )
     .unwrap();
     replicator.start(false);

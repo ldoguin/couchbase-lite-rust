@@ -529,7 +529,7 @@ pub fn default_collection(db: &Database) -> Collection {
 
 // Static
 
-pub fn get_static<T>(st: &Arc<Mutex<T>>) -> MutexGuard<T> {
+pub fn get_static<T>(st: &Arc<Mutex<T>>) -> MutexGuard<'_, T> {
     if let Ok(st) = st.lock() {
         st
     } else {

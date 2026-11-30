@@ -27,7 +27,7 @@ fn open(dir: &tempdir::TempDir, name: &str) -> Database {
 }
 
 fn replicator(
-    source: &Database,
+    _source: &Database,
     target: &Database,
     replicator_type: ReplicatorType,
     collection: ReplicationCollection,
@@ -54,7 +54,7 @@ fn replicator(
             accept_only_self_signed_server_certificate: false,
         },
         // Nothing replicator-wide: only the collection's own callbacks are set
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     )
     .unwrap()
 }

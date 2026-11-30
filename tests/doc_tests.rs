@@ -183,7 +183,7 @@ fn documents_that_dont_fit_the_type() {
 fn empty_documents_are_not_deleted_documents() {
     utils::with_db(|db| {
         let docs = default_collection(db);
-        let empty = docs
+        let _empty = docs
             .upsert("empty", BTreeMap::<String, i32>::new())
             .unwrap();
         assert!(docs.document_exists("empty").unwrap());

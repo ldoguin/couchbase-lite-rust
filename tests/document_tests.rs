@@ -100,9 +100,9 @@ fn document_properties() {
     properties.at("foo").put_bool(true);
     let properties = document.properties();
     assert_eq!(properties.count(), 3);
-    assert_eq!(properties.get("foo").as_bool_or_false(), true);
-    assert_eq!(properties.get("bar").as_bool_or_false(), true);
-    assert_eq!(properties.get("baz").as_bool_or_false(), true);
+    assert!(properties.get("foo").as_bool_or_false());
+    assert!(properties.get("bar").as_bool_or_false());
+    assert!(properties.get("baz").as_bool_or_false());
 }
 
 #[test]
@@ -116,8 +116,8 @@ fn document_properties_as_json() {
         .expect("set_properties_as_json");
     let properties = document.properties();
     assert_eq!(properties.count(), 2);
-    assert_eq!(properties.get("foo").as_bool_or_false(), true);
-    assert_eq!(properties.get("bar").as_bool_or_false(), true);
+    assert!(properties.get("foo").as_bool_or_false());
+    assert!(properties.get("bar").as_bool_or_false());
     let properties_as_json = document.properties_as_json();
     assert!(properties_as_json.contains(r#""foo":true"#));
     assert!(properties_as_json.contains(r#""bar":true"#));

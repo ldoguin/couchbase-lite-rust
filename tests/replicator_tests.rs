@@ -34,7 +34,7 @@ use crate::utils::default_collection;
 fn push_replication() {
     let mut tester = utils::ReplicationTwoDbsTester::new(
         utils::ReplicationTestConfiguration::default(),
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     );
 
     tester.test(|local_db, central_db, _| {
@@ -54,7 +54,7 @@ fn push_replication() {
 fn pull_replication() {
     let mut tester = utils::ReplicationTwoDbsTester::new(
         utils::ReplicationTestConfiguration::default(),
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     );
 
     tester.test(|local_db, central_db, _| {
@@ -75,8 +75,8 @@ fn push_pull_replication() {
     let mut tester = utils::ReplicationThreeDbsTester::new(
         utils::ReplicationTestConfiguration::default(),
         utils::ReplicationTestConfiguration::default(),
-        Box::new(ReplicationConfigurationContext::default()),
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
+        Box::default(),
     );
 
     tester.test(|local_db1, local_db2, central_db, _, _| {
@@ -105,10 +105,7 @@ fn pull_type_not_pushing() {
         ..Default::default()
     };
 
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
 
     tester.test(|local_db, central_db, _| {
         // Save doc in DB 1
@@ -130,10 +127,7 @@ fn push_type_not_pulling() {
         ..Default::default()
     };
 
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
 
     tester.test(|local_db, central_db, _| {
         // Save doc in central
@@ -159,10 +153,7 @@ fn document_ids() {
         ..Default::default()
     };
 
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
 
     tester.test(|local_db, central_db, _| {
         // Save doc 'foo' and 'foo2'
@@ -332,7 +323,7 @@ fn conflict_resolver() {
 fn conflict_resolver_save_keep_local() {
     let mut tester = utils::ReplicationTwoDbsTester::new(
         utils::ReplicationTestConfiguration::default(),
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     );
 
     tester.test(|local_db, central_db, repl| {
@@ -416,7 +407,7 @@ fn conflict_resolver_save_keep_local() {
 fn conflict_resolver_save_keep_remote() {
     let mut tester = utils::ReplicationTwoDbsTester::new(
         utils::ReplicationTestConfiguration::default(),
-        Box::new(ReplicationConfigurationContext::default()),
+        Box::default(),
     );
 
     tester.test(|local_db, central_db, repl| {
@@ -710,7 +701,7 @@ fn encryption_ok_decryption_ok() {
         {
             let doc_central = default_collection(central_db).get_document("foo").unwrap();
             let dict = doc_central.properties();
-            assert!(dict.to_keys_hash_set().get("encrypted$s").is_some());
+            assert!(dict.to_keys_hash_set().contains("encrypted$s"));
         }
 
         // Check document is replicated with data decrypted in DB 2
@@ -817,7 +808,7 @@ fn decryption_error_temporary() {
             let mut doc_db1 = Document::new_with_id("foo");
 
             let doc = r#"{"i":1234,"encrypted$s":{"alg":"CB_MOBILE_CUSTOM","ciphertext":"EkRVQ0RvVV5TQklARFlfXhI="}}"#;
-            doc_db1.set_properties_as_json(&doc).unwrap();
+            doc_db1.set_properties_as_json(doc).unwrap();
 
             default_collection(central_db)
                 .save_document_with_concurency_control(
@@ -966,7 +957,7 @@ fn decryption_error_permanent() {
             let mut doc_db1 = Document::new_with_id("foo");
 
             let doc = r#"{"i":1234,"encrypted$s":{"alg":"CB_MOBILE_CUSTOM","ciphertext":"EkRVQ0RvVV5TQklARFlfXhI="}}"#;
-            doc_db1.set_properties_as_json(&doc).unwrap();
+            doc_db1.set_properties_as_json(doc).unwrap();
 
             default_collection(central_db)
                 .save_document_with_concurency_control(

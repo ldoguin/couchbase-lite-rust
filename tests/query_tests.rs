@@ -322,7 +322,7 @@ fn partial_index_with_condition_field() {
 #[test]
 fn array_index() {
     utils::with_db(|db| {
-        let mut default_collection = db.default_collection().unwrap().unwrap();
+        let default_collection = db.default_collection().unwrap().unwrap();
 
         // Add one document
         let mut doc = Document::new();

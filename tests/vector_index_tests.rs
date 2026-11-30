@@ -15,7 +15,7 @@ fn begin_update_accepts_the_largest_limit() {
     }
 
     utils::with_db(|db| {
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
         for i in 0u32..4 {
             let mut doc = Document::new_with_id(&format!("max_{i}"));
             doc.mutable_properties().at("v").put_i64(i as i64);
@@ -57,7 +57,7 @@ fn index_updater_iterator() {
     }
 
     utils::with_db(|db| {
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
 
         for i in 0u32..4 {
             let mut doc = Document::new_with_id(&format!("iter_{i}"));
@@ -123,7 +123,7 @@ fn vector_index_create_and_query() {
     }
 
     utils::with_db(|db| {
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
 
         // Insert 3 documents. The lazy index expression is "label" (an integer
         // field); IndexUpdater will supply the actual float vectors below.

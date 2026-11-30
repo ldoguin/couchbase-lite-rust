@@ -39,6 +39,78 @@ The enterprise feature is additive and provides additional capabilities:
 - Document property encryption/decryption during replication
 - TLS identity management
 
+## Using the crate
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed between releases.
+
+### Typed documents (`serde` feature)
+
+With `--features serde`, documents are your own structs. A `Doc<T>` is your value plus the
+document's identity and revision, which is how saving detects conflicts:
+
+```rust
+#[derive(Serialize, Deserialize)]
+struct User { name: String, age: u32 }
+
+let users = db.default_collection_or_error()?;
+let mut ada = users.insert("ada", User { name: "Ada".into(), age: 36 })?; // fails if it exists
+ada.age += 1;                     // `Doc<User>` derefs to `User`
+users.save(&mut ada)?;            // fails with a conflict if someone else changed it
+
+let again: Doc<User> = users.get("ada")?;
+```
+
+A save replaces *all* the document's properties with the serialized struct: collect the ones you
+don't model with `#[serde(flatten)]` to keep them. Deserialization is zero-copy: `&str` fields
+borrow from the document. The untyped `Document` API is still there for documents that don't fit
+a struct.
+
+### Blobs
+
+A blob's content is stored as soon as it is created, and documents hold a `BlobRef` to it:
+
+```rust
+let blob = db.create_blob(b"hello", "text/plain")?;   // stored now
+doc.mutable_properties().at("attachment").put_blob(&blob);
+```
+
+For large content use `db.blob_writer()?` and finish it with `finish("content/type")`. Read content
+back with `BlobRef::open(&db)`.
+
+### Replication
+
+Filters and conflict resolvers are set per collection, with the replicator-wide ones in
+`ReplicationConfigurationContext` as the fallback:
+
+```rust
+let collection = ReplicationCollection {
+    collection: db.default_collection_or_error()?,
+    // keep the revision that changed last, or build a merge from a mutable copy
+    conflict_resolver: Some(Box::new(|_id, local, remote| match (local, remote) {
+        (Some(l), Some(r)) => Some(if r.timestamp() > l.timestamp() { r } else { l }),
+        (l, r) => l.or(r),
+    })),
+    push_filter: None,
+    pull_filter: None,
+    channels: MutableArray::default(),
+    document_ids: MutableArray::default(),
+};
+```
+
+The resolver returns `None` to resolve by deleting the document. Return a revision it was given,
+or a `Document::mutable_copy()` with your changes (the library requires a merge to belong to the same
+collection as the conflict); the replicator takes over a document the resolver made. Without a
+resolver the local revision wins.
+
+`Replicator::new` serializes the creation of replicators: the library's `CBLReplicator_Create`
+isn't safe to call from several threads at once.
+
+### Vector search (enterprise)
+
+Load the [Couchbase Lite Vector Search][CBL_VS] extension with `enable_vector_search("<directory>")`
+before using vector indexes. Lazy indexes are filled with `QueryIndex::begin_update` and an
+`IndexUpdater`.
+
 ## Maintaining
 
 ### Couchbase Lite For C
@@ -84,6 +156,9 @@ $ cargo test  # Tests community edition
 $ cargo test --features=enterprise  # Tests enterprise edition
 ```
 
+The vector index tests need the vector search extension: set `CBLITE_VECTOR_SEARCH_PATH` to the
+directory that holds it (they are skipped otherwise).
+
 ### Run with Couchbase Lite C leak check
 
 Couchbase Lite C allows checking if instances of their objects are still alive through the functions `CBL_InstanceCount` & `CBL_DumpInstances`.
@@ -113,6 +188,8 @@ $ LSAN_OPTIONS=suppressions=san.supp RUSTFLAGS="-Zsanitizer=address" cargo +nigh
 [Using Fleece][FLEECE]
 
 [RUST]: https://www.rust-lang.org
+
+[CBL_VS]: https://packages.couchbase.com/releases/couchbase-lite-vector-search/
 
 [CBL]: https://www.couchbase.com/products/lite
 

@@ -29,10 +29,7 @@ fn pending_document_ids_before_and_after_push() {
         continuous: false,
         ..Default::default()
     };
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
     tester.test(|local_db, _central_db, repl| {
         add_doc(local_db, "pending-1", 1, "one");
         add_doc(local_db, "pending-2", 2, "two");
@@ -97,10 +94,7 @@ fn is_document_pending_reflects_push_state() {
         continuous: false,
         ..Default::default()
     };
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
     tester.test(|local_db, _central_db, repl| {
         add_doc(local_db, "pushed-doc", 42, "hello");
 
@@ -161,10 +155,7 @@ fn document_listener_fires_on_push() {
         continuous: true,
         ..Default::default()
     };
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
 
     tester.test(|local_db, central_db, repl| {
         let ids = Arc::clone(&pushed_ids_clone);
@@ -228,10 +219,7 @@ fn document_listener_fires_on_pull() {
         continuous: true,
         ..Default::default()
     };
-    let mut tester = utils::ReplicationTwoDbsTester::new(
-        config,
-        Box::new(ReplicationConfigurationContext::default()),
-    );
+    let mut tester = utils::ReplicationTwoDbsTester::new(config, Box::default());
 
     tester.test(|_local_db, central_db, repl| {
         let ids = Arc::clone(&pulled_ids_clone);

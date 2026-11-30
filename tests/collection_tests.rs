@@ -350,7 +350,7 @@ fn scope_accessors() {
 fn collection_documents() {
     utils::with_db(|db| {
         // Collection 1
-        let mut collection_1 = db
+        let collection_1 = db
             .create_collection("collection_1".to_string(), DEFAULT_NAME.to_string())
             .unwrap();
         let mut doc_1 = Document::new_with_id("foo");
@@ -371,7 +371,7 @@ fn collection_documents() {
         ); // Document 1 not in default collection
 
         // Collection 2
-        let mut collection_2 = db
+        let collection_2 = db
             .create_collection("collection_2".to_string(), "scope_1".to_string())
             .unwrap();
         assert!(collection_2.get_document("foo").is_err()); // Document 1 not in collection 2
@@ -387,7 +387,7 @@ fn collection_documents() {
         assert!(collection_2.get_document("foo").is_ok());
 
         // Collection 3
-        let mut collection_3 = db
+        let collection_3 = db
             .create_collection("collection_3".to_string(), "scope_1".to_string())
             .unwrap();
         assert!(collection_3.get_document("foo").is_err()); // Document 2 not in collection 3 even though collections 2 & 3 are in the same scope
@@ -419,7 +419,7 @@ fn queries() {
     utils::with_db(|db| {
         // Setup
         {
-            let mut default_collection = db.default_collection().unwrap().unwrap();
+            let default_collection = db.default_collection().unwrap().unwrap();
             let mut doc_1 = Document::new_with_id("foo");
             doc_1
                 .set_properties_as_json(r#"{"foo":true,"bar":true}"#)
@@ -428,7 +428,7 @@ fn queries() {
                 .save_document(&mut doc_1)
                 .expect("save_document");
 
-            let mut collection_1 = db
+            let collection_1 = db
                 .create_collection("collection_1".to_string(), DEFAULT_NAME.to_string())
                 .unwrap();
             let mut doc_1 = Document::new_with_id("foo1");
@@ -439,7 +439,7 @@ fn queries() {
                 .save_document(&mut doc_1)
                 .expect("save_document");
 
-            let mut collection_2 = db
+            let collection_2 = db
                 .create_collection("collection_2".to_string(), "scope_1".to_string())
                 .unwrap();
             let mut doc_2 = Document::new_with_id("foo2");
@@ -450,7 +450,7 @@ fn queries() {
                 .save_document(&mut doc_2)
                 .expect("save_document");
 
-            let mut collection_3 = db
+            let collection_3 = db
                 .create_collection("collection_3".to_string(), "scope_1".to_string())
                 .unwrap();
             let mut doc_3 = Document::new_with_id("foo3");

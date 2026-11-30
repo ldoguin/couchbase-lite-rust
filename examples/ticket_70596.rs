@@ -1,3 +1,6 @@
+// This example reproduces a ticket with the database-level document methods
+#![allow(deprecated)]
+
 mod utils;
 
 use std::path::Path;

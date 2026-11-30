@@ -54,7 +54,7 @@ fn delete_file() {
         #[cfg(feature = "enterprise")]
         encryption_key: None,
     };
-    if let Err(_) = Database::open(DB_NAME, Some(cfg)) {
+    if Database::open(DB_NAME, Some(cfg)).is_err() {
         panic!("The database could not be opened");
     }
     assert!(Database::exists(DB_NAME, tmp_dir.path()));
@@ -119,7 +119,7 @@ fn in_transaction() {
     utils::with_db(|db| {
         let result = db.in_transaction(|db| {
             let mut doc = Document::new_with_id("document");
-            let mut collection = default_collection(db);
+            let collection = default_collection(db);
             collection
                 .save_document_with_concurency_control(&mut doc, ConcurrencyControl::LastWriteWins)
                 .unwrap();
@@ -131,7 +131,7 @@ fn in_transaction() {
 
         let result = db.in_transaction(|db| -> Result<String> {
             let mut doc = Document::new_with_id("document_error");
-            let mut collection = default_collection(db);
+            let collection = default_collection(db);
             collection
                 .save_document_with_concurency_control(&mut doc, ConcurrencyControl::LastWriteWins)
                 .unwrap();
@@ -154,7 +154,7 @@ fn manual_transaction_commit() {
         {
             let transaction = db.begin_transaction().unwrap();
             let mut doc = Document::new_with_id("manual_commit_doc");
-            let mut collection = db.default_collection_or_error().unwrap();
+            let collection = db.default_collection_or_error().unwrap();
             collection
                 .save_document_with_concurency_control(&mut doc, ConcurrencyControl::LastWriteWins)
                 .unwrap();
@@ -175,7 +175,7 @@ fn manual_transaction_rollback() {
         {
             let _transaction = db.begin_transaction().unwrap();
             let mut doc = Document::new_with_id("rollback_doc");
-            let mut collection = db.default_collection_or_error().unwrap();
+            let collection = db.default_collection_or_error().unwrap();
             collection
                 .save_document_with_concurency_control(&mut doc, ConcurrencyControl::LastWriteWins)
                 .unwrap();

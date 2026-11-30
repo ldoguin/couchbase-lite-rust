@@ -376,6 +376,9 @@ impl CblRef for ProxySettings {
 /** A callback that can decide whether a particular document should be pushed or pulled. */
 pub type ReplicationFilter = Box<dyn Fn(&Document, bool, bool) -> bool + Send>;
 
+/// Held while a replicator is being created, see [`Replicator::new`].
+static CREATE_REPLICATOR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// What the C callbacks receive as their `context`. The user's context comes first and the
 /// struct is `repr(C)`, so a pointer to it is also a valid pointer to the user's context (the
 /// property encryptor and decryptor callbacks rely on that).
@@ -1204,7 +1207,15 @@ impl Replicator {
             };
 
             let mut error = CBLError::default();
+            // `CBLReplicator_Create` isn't safe to call from several threads at once: with
+            // replicators created concurrently the library sometimes throws an uncaught C++
+            // exception (the process aborts) or corrupts the heap, about once in a few hundred
+            // runs of a test binary whose tests create replicators in parallel, and in about half
+            // of the runs of a test that creates them from 12 threads (tests/replicator_threads_tests).
+            // One at a time it didn't happen once in 888 + 40 runs.
+            let create_guard = CREATE_REPLICATOR.lock().unwrap_or_else(|e| e.into_inner());
             let replicator = CBLReplicator_Create(&cbl_config, std::ptr::addr_of_mut!(error));
+            drop(create_guard);
 
             // Wrap the legacy collection pointer back into a Collection so it is properly
             // released when the Replicator is dropped. We keep it alive here to ensure the

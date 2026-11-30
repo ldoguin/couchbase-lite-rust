@@ -110,7 +110,7 @@ fn roundtrip_through_fleece() {
 
     let user = sample_user();
     let fleece = to_fleece(&user).expect("serialize");
-    let back: User = from_value(&fleece.root()).expect("deserialize");
+    let back: User = from_value(fleece.root()).expect("deserialize");
     assert_eq!(back, user);
 }
 
@@ -225,9 +225,9 @@ fn errors_are_reported() {
         zip: None,
     })
     .unwrap();
-    let wrong: SerdeResult<Vec<String>> = from_value(&fleece.root());
+    let wrong: SerdeResult<Vec<String>> = from_value(fleece.root());
     assert!(wrong.is_err());
-    let wrong: SerdeResult<User> = from_value(&fleece.root());
+    let wrong: SerdeResult<User> = from_value(fleece.root());
     let msg = wrong.unwrap_err().to_string();
     assert!(msg.contains("missing field"), "unexpected error: {msg}");
 }
@@ -371,7 +371,7 @@ fn encrypted_matches_native_encryptable() {
 
         // A native encryptable deserializes as Encrypted<T>
         let iban: Encrypted<String> =
-            from_value(&native.properties().get("iban")).expect("deserialize native");
+            from_value(native.properties().get("iban")).expect("deserialize native");
         assert_eq!(*iban, "FR76 0000");
     });
 }
@@ -420,7 +420,7 @@ fn save_from_and_update_from() {
             cover: db.create_blob(b"cover bytes", "image/png").unwrap(),
             pages: vec![db.create_blob(b"page one", "text/plain").unwrap()],
         };
-        let mut collection = default_collection(db);
+        let collection = default_collection(db);
         collection.save_from("album", &album).expect("save_from");
 
         let mut doc = collection.get_document("album").expect("get");
@@ -454,7 +454,7 @@ fn save_from_rejects_dangling_blob_refs_with_their_path() {
             ok: db.create_blob(b"fine", "text/plain").unwrap(),
             nested: vec![BTreeMap::from([("img".to_string(), dangling_blob_ref())])],
         };
-        let mut collection = default_collection(db);
+        let collection = default_collection(db);
         match collection.save_from("dangling", &value) {
             Err(SerdeError::MissingBlob(r)) => {
                 assert_eq!(r.path, "nested[0].img");
@@ -557,7 +557,7 @@ fn from_value_accepts_every_fleece_view() {
     let fleece = to_fleece(&BTreeMap::from([("k", vec![1, 2, 3])])).unwrap();
     let from_value_view: BTreeMap<String, Vec<i32>> = from_value(fleece.root()).unwrap();
     let from_dict: BTreeMap<String, Vec<i32>> = from_value(fleece.as_dict()).unwrap();
-    let from_ref: BTreeMap<String, Vec<i32>> = from_value(&fleece.as_dict()).unwrap();
+    let from_ref: BTreeMap<String, Vec<i32>> = from_value(fleece.as_dict()).unwrap();
     assert_eq!(from_value_view, from_dict);
     assert_eq!(from_dict, from_ref);
 

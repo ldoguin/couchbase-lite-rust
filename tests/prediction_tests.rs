@@ -63,7 +63,7 @@ fn model_called_during_query() {
 
     utils::with_db(|db| {
         // Insert one document so the query has a row to process.
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
         let mut doc = Document::new_with_id("pred_doc");
         doc.set_properties_as_json(r#"{"x": 1}"#).unwrap();
         coll.save_document(&mut doc).unwrap();
@@ -107,7 +107,7 @@ fn model_returning_none_gives_null() {
     register_predictive_model(model_name, AlwaysNone);
 
     utils::with_db(|db| {
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
         let mut doc = Document::new_with_id("none_doc");
         doc.set_properties_as_json(r#"{"x": 1}"#).unwrap();
         coll.save_document(&mut doc).unwrap();
@@ -161,7 +161,7 @@ fn model_receives_input_fields() {
     );
 
     utils::with_db(|db| {
-        let mut coll = db.default_collection_or_error().unwrap();
+        let coll = db.default_collection_or_error().unwrap();
         let mut doc = Document::new_with_id("insp_doc");
         doc.set_properties_as_json(r#"{"x": 99}"#).unwrap();
         coll.save_document(&mut doc).unwrap();
