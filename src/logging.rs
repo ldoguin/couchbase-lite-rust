@@ -26,6 +26,7 @@ use crate::c_api::{
 use crate::{CblRef, slice::from_str};
 
 use enum_primitive::FromPrimitive;
+use std::sync::RwLock;
 
 enum_from_primitive! {
     /** Logging domains: subsystems that generate log messages. */
@@ -146,7 +147,7 @@ pub fn set_console_log_sink(log_sink: ConsoleLogSink) {
 /** Set the custom log sink. To disable the custom log sink, set the log level to None. */
 pub fn set_custom_log_sink(log_sink: CustomLogSink) {
     unsafe {
-        LOG_CALLBACK = log_sink.callback;
+        *LOG_CALLBACK.write().unwrap_or_else(|e| e.into_inner()) = log_sink.callback;
 
         CBLLogSinks_SetCustom(CBLCustomLogSink {
             level: log_sink.level as u8,
@@ -185,7 +186,7 @@ pub fn custom_log_sink() -> CustomLogSink {
     let sink = unsafe { CBLLogSinks_CustomSink() };
     CustomLogSink {
         level: Level::from_u8(sink.level).unwrap_or(Level::None),
-        callback: unsafe { LOG_CALLBACK },
+        callback: *LOG_CALLBACK.read().unwrap_or_else(|e| e.into_inner()),
         domains: DomainMask::from_bits_retain(u32::from(sink.domains)),
     }
 }
@@ -206,18 +207,23 @@ pub fn file_log_sink() -> FileLogSink {
 
 //////// INTERNALS:
 
-static mut LOG_CALLBACK: LogCallback = None;
+// Written by `set_custom_log_sink` while Couchbase Lite threads may be logging: needs a lock.
+static LOG_CALLBACK: RwLock<LogCallback> = RwLock::new(None);
 
 unsafe extern "C" fn invoke_log_callback(
     c_domain: CBLLogDomain,
     c_level: CBLLogLevel,
     msg: FLString,
 ) {
-    unsafe {
-        if let Some(cb) = LOG_CALLBACK {
-            let domain = Domain::from_u8(c_domain).unwrap_or(Domain::None);
-            let level = Level::from_u8(c_level).unwrap_or(Level::None);
-            cb(domain, level, msg.as_str().unwrap_or("Empty error"));
-        }
+    // Copy the callback out so the lock isn't held while it runs (it may reconfigure logging)
+    let callback = *LOG_CALLBACK.read().unwrap_or_else(|e| e.into_inner());
+    if let Some(cb) = callback {
+        let domain = Domain::from_u8(c_domain).unwrap_or(Domain::None);
+        let level = Level::from_u8(c_level).unwrap_or(Level::None);
+        cb(
+            domain,
+            level,
+            unsafe { msg.as_str() }.unwrap_or("Empty error"),
+        );
     }
 }

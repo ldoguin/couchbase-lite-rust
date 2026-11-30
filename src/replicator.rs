@@ -18,7 +18,7 @@
 #![allow(non_upper_case_globals)]
 
 use std::{
-    ptr,
+    fmt, ptr,
     collections::{HashMap, HashSet},
     sync::mpsc::channel,
     time::Duration,
@@ -28,10 +28,10 @@ use crate::{
     release,
     slice::{from_str, self},
     c_api::{
-        CBLListener_Remove, CBLAuth_CreatePassword, CBLAuth_CreateSession, CBLAuthenticator,
-        CBLDocument, CBLDocumentFlags, CBLEndpoint, CBLEndpoint_CreateWithURL, CBLError,
-        CBLProxySettings, CBLProxyType, CBLReplicatedDocument, CBLReplicator,
-        CBLReplicatorConfiguration, CBLReplicatorStatus, CBLReplicatorType,
+        CBLListener_Remove, CBLAuth_CreatePassword, CBLAuth_CreateSession, CBLAuth_Free,
+        CBLAuthenticator, CBLDocument, CBLDocumentFlags, CBLEndpoint, CBLEndpoint_CreateWithURL,
+        CBLEndpoint_Free, CBLError, CBLProxySettings, CBLProxyType, CBLReplicatedDocument,
+        CBLReplicator, CBLReplicatorConfiguration, CBLReplicatorStatus, CBLReplicatorType,
         CBLReplicator_AddChangeListener, CBLReplicator_AddDocumentReplicationListener,
         CBLReplicator_Config, CBLReplicator_Create, CBLReplicator_IsDocumentPending,
         CBLReplicator_PendingDocumentIDs, CBLReplicator_SetHostReachable,
@@ -60,11 +60,16 @@ use crate::{
 
 //======== CONFIGURATION
 
-/** Represents the location of a database to replicate with. */
-#[derive(Debug, PartialEq, Eq)]
+/** Represents the location of a database to replicate with.
+
+An endpoint owns a C object that must be freed exactly once, so cloning one creates a new
+endpoint for the same target (the C object can't be shared). */
 pub struct Endpoint {
     pub(crate) cbl_ref: *mut CBLEndpoint,
     pub url: Option<String>,
+    /// The database a local-database endpoint targets: kept so the endpoint can be cloned.
+    #[cfg(feature = "enterprise")]
+    local_db: Option<Database>,
 }
 
 impl CblRef for Endpoint {
@@ -84,6 +89,8 @@ impl Endpoint {
             check_error(&error).map(|_| Self {
                 cbl_ref: endpoint,
                 url: Some(url.to_string()),
+                #[cfg(feature = "enterprise")]
+                local_db: None,
             })
         }
     }
@@ -94,32 +101,87 @@ impl Endpoint {
             Self {
                 cbl_ref: CBLEndpoint_CreateWithLocalDB(db.get_ref()),
                 url: None,
+                local_db: Some(db.clone()),
             }
         }
+    }
+
+    /// The database a local-database endpoint replicates with, `None` for a URL endpoint.
+    #[cfg(feature = "enterprise")]
+    pub fn local_database(&self) -> Option<&Database> {
+        self.local_db.as_ref()
     }
 }
 
 impl Clone for Endpoint {
+    /// Creates a new endpoint for the same target.
     fn clone(&self) -> Self {
-        Self {
-            cbl_ref: self.cbl_ref,
-            url: self.url.clone(),
+        #[cfg(feature = "enterprise")]
+        if let Some(db) = &self.local_db {
+            return Self::new_with_local_db(db);
         }
+        let url = self
+            .url
+            .as_deref()
+            .expect("a URL endpoint was created from its URL");
+        Self::new_with_url(url).expect("a URL that was valid once is still valid")
+    }
+}
+
+impl PartialEq for Endpoint {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "enterprise")]
+        if self.local_db.as_ref().map(CblRef::get_ref)
+            != other.local_db.as_ref().map(CblRef::get_ref)
+        {
+            return false;
+        }
+        self.url == other.url
+    }
+}
+
+impl Eq for Endpoint {}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Endpoint");
+        s.field("url", &self.url);
+        #[cfg(feature = "enterprise")]
+        s.field("local_db", &self.local_db.is_some());
+        s.finish()
     }
 }
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        unsafe {
-            release(self.get_ref());
-        }
+        // Endpoints aren't reference counted: they are freed with their own function.
+        unsafe { CBLEndpoint_Free(self.cbl_ref) }
     }
 }
 
-/** An opaque object representing authentication credentials for a remote server. */
-#[derive(Debug, PartialEq, Eq)]
+/// What an authenticator was created from. The C API can't read credentials back, so they are
+/// kept to be able to clone the authenticator.
+#[derive(PartialEq, Eq)]
+enum Credentials {
+    Password {
+        username: String,
+        password: String,
+    },
+    Session {
+        session_id: String,
+        cookie_name: String,
+    },
+    #[cfg(feature = "enterprise")]
+    Certificate(crate::tls_identity::TLSIdentity),
+}
+
+/** An opaque object representing authentication credentials for a remote server.
+
+Like an [`Endpoint`], it owns a C object that must be freed exactly once, so cloning one creates a
+new authenticator with the same credentials. Its `Debug` output hides the secrets. */
 pub struct Authenticator {
     pub(crate) cbl_ref: *mut CBLAuthenticator,
+    credentials: Credentials,
 }
 
 impl CblRef for Authenticator {
@@ -137,6 +199,10 @@ impl Authenticator {
                     from_str(username).get_ref(),
                     from_str(password).get_ref(),
                 ),
+                credentials: Credentials::Password {
+                    username: username.to_string(),
+                    password: password.to_string(),
+                },
             }
         }
     }
@@ -148,19 +214,65 @@ impl Authenticator {
                     from_str(session_id).get_ref(),
                     from_str(cookie_name).get_ref(),
                 ),
+                credentials: Credentials::Session {
+                    session_id: session_id.to_string(),
+                    cookie_name: cookie_name.to_string(),
+                },
             }
         }
     }
 }
 
 impl Clone for Authenticator {
+    /// Creates a new authenticator with the same credentials.
     fn clone(&self) -> Self {
-        Self {
-            cbl_ref: self.cbl_ref,
+        match &self.credentials {
+            Credentials::Password { username, password } => {
+                Self::create_password(username, password)
+            }
+            Credentials::Session {
+                session_id,
+                cookie_name,
+            } => Self::create_session(session_id, cookie_name),
+            #[cfg(feature = "enterprise")]
+            Credentials::Certificate(identity) => Self::create_certificate(identity),
         }
     }
 }
 
+impl PartialEq for Authenticator {
+    fn eq(&self, other: &Self) -> bool {
+        self.credentials == other.credentials
+    }
+}
+
+impl Eq for Authenticator {}
+
+impl fmt::Debug for Authenticator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.credentials {
+            Credentials::Password { username, .. } => f
+                .debug_struct("Authenticator::Password")
+                .field("username", username)
+                .field("password", &"<hidden>")
+                .finish(),
+            Credentials::Session { cookie_name, .. } => f
+                .debug_struct("Authenticator::Session")
+                .field("session_id", &"<hidden>")
+                .field("cookie_name", cookie_name)
+                .finish(),
+            #[cfg(feature = "enterprise")]
+            Credentials::Certificate(_) => f.write_str("Authenticator::Certificate"),
+        }
+    }
+}
+
+impl Drop for Authenticator {
+    fn drop(&mut self) {
+        // Authenticators aren't reference counted: they are freed with their own function.
+        unsafe { CBLAuth_Free(self.cbl_ref) }
+    }
+}
 /** Direction of replication: push, pull, or both. */
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplicatorType {
@@ -846,11 +958,14 @@ type ReplicatorsListeners<T> = Vec<Listener<Box<T>>>;
 /** A background task that syncs a \ref Database with a remote server or peer. */
 pub struct Replicator {
     cbl_ref: *mut CBLReplicator,
-    pub config: Option<ReplicatorConfiguration>,
-    pub headers: Option<MutableDict>,
-    pub context: Option<Box<ReplicationConfigurationContext>>,
+    // The configuration, headers and callbacks the C replicator was created with. The C object
+    // keeps pointers into them, so they are private: dropping or replacing one while the
+    // replicator exists would leave it calling freed memory.
+    config: Option<ReplicatorConfiguration>,
+    _headers: Option<MutableDict>,
+    _context: Option<Box<ReplicationConfigurationContext>>,
     change_listeners: ReplicatorsListeners<ReplicatorChangeListener>,
-    pub document_listeners: ReplicatorsListeners<ReplicatedDocumentListener>,
+    document_listeners: ReplicatorsListeners<ReplicatedDocumentListener>,
     // Keeps the default collection alive when using the legacy `database` config path,
     // ensuring its refcount stays balanced until the replicator is dropped.
     _legacy_col: Option<Collection>,
@@ -873,6 +988,11 @@ impl CblRef for Replicator {
 }
 
 impl Replicator {
+    /** The configuration this replicator was created with. */
+    pub fn configuration(&self) -> Option<&ReplicatorConfiguration> {
+        self.config.as_ref()
+    }
+
     /** Creates a replicator with the given configuration. */
     pub fn new(
         config: ReplicatorConfiguration,
@@ -1003,8 +1123,8 @@ impl Replicator {
             check_error(&error).map(move |_| Self {
                 cbl_ref: replicator,
                 config: Some(config),
-                headers: Some(headers),
-                context: Some(context),
+                _headers: Some(headers),
+                _context: Some(context),
                 change_listeners: vec![],
                 document_listeners: vec![],
                 _legacy_col: legacy_col,
@@ -1374,6 +1494,8 @@ impl Authenticator {
         unsafe {
             Self {
                 cbl_ref: CBLAuth_CreateCertificate(identity.get_ref()),
+                // Hold the identity: the authenticator is only valid while it exists
+                credentials: Credentials::Certificate(identity.clone()),
             }
         }
     }

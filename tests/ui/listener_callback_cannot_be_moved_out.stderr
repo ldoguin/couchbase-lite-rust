@@ -1,0 +1,5 @@
+error[E0451]: field `_listener` of struct `couchbase_lite::Listener` is private
+ --> tests/ui/listener_callback_cannot_be_moved_out.rs:6:20
+  |
+6 |     let Listener { _listener, .. } = listener;
+  |                    ^^^^^^^^^ private field

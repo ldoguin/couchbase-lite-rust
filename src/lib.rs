@@ -143,16 +143,23 @@ impl Timestamp {
     }
 }
 
+/// A registered listener: the token that keeps it registered, and the callback the C library
+/// calls (which the token's registration points to). Keep it alive for as long as the listener
+/// should be called; dropping it removes the listener.
+///
+/// The fields are private on purpose: the callback must not be dropped while the token is still
+/// registered (the C library would call freed memory), and `token` is declared first so it is
+/// removed before the callback is freed.
 pub struct Listener<T> {
-    pub listener_token: ListenerToken,
-    pub listener: T,
+    _listener_token: ListenerToken,
+    _listener: T,
 }
 
 impl<T> Listener<T> {
-    pub fn new(listener_token: ListenerToken, listener: T) -> Self {
+    pub(crate) fn new(listener_token: ListenerToken, listener: T) -> Self {
         Self {
-            listener_token,
-            listener,
+            _listener_token: listener_token,
+            _listener: listener,
         }
     }
 }

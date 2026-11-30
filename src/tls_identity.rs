@@ -363,6 +363,24 @@ impl TLSIdentity {
     }
 }
 
+impl PartialEq for TLSIdentity {
+    /// Whether both handles are the same identity.
+    fn eq(&self, other: &Self) -> bool {
+        self.cbl_ref == other.cbl_ref
+    }
+}
+
+impl Eq for TLSIdentity {}
+
+impl Clone for TLSIdentity {
+    /// Another handle on the same identity (it is reference counted).
+    fn clone(&self) -> Self {
+        Self {
+            cbl_ref: unsafe { retain(self.cbl_ref) },
+        }
+    }
+}
+
 impl Drop for TLSIdentity {
     fn drop(&mut self) {
         unsafe { release(self.cbl_ref) }

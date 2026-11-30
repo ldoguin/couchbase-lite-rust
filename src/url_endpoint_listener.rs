@@ -146,8 +146,8 @@ impl From<CBLConnectionStatus> for ConnectionStatus {
 /// A listener that allows remote peers to replicate with local collections over WebSocket.
 pub struct UrlEndpointListener {
     cbl_ref: *mut CBLURLEndpointListener,
-    // Keep collection pointers alive for the duration of the listener.
-    _collection_ptrs: Vec<*mut CBLCollection>,
+    // Handles on the collections being served: they stay alive as long as the listener does.
+    _collections: Vec<Collection>,
     // The authenticator's callback context must outlive the listener.
     _authenticator: Option<ListenerAuthenticator>,
 }
@@ -207,7 +207,7 @@ impl UrlEndpointListener {
             }
             Ok(Self {
                 cbl_ref: ptr,
-                _collection_ptrs: collection_ptrs,
+                _collections: config.collections,
                 _authenticator: config.authenticator,
             })
         }

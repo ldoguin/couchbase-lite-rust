@@ -78,3 +78,88 @@ fn default_file_sink_settings_come_from_couchbase_lite() {
     assert!(!sink.use_plaintext);
     assert!(sink.plaintext().use_plaintext);
 }
+
+static CUSTOM_MESSAGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn count_messages(_domain: Domain, _level: Level, _message: &str) {
+    CUSTOM_MESSAGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+// The callback lives in a lock (it is written while Couchbase Lite threads may be logging).
+#[test]
+fn custom_sink_callback_is_called_and_can_be_read_back() {
+    assert!(custom_log_sink().callback.is_none(), "disabled by default");
+
+    set_custom_log_sink(CustomLogSink {
+        level: Level::Verbose,
+        callback: Some(count_messages),
+        domains: DomainMask::ALL,
+    });
+    let sink = custom_log_sink();
+    assert_eq!(sink.level, Level::Verbose);
+    assert!(sink.callback.is_some());
+
+    {
+        let db_dir = tempdir::TempDir::new("cbl_custom_log").unwrap();
+        let db = Database::open(
+            "custom",
+            Some(DatabaseConfiguration {
+                directory: db_dir.path(),
+                #[cfg(feature = "enterprise")]
+                encryption_key: None,
+            }),
+        )
+        .unwrap();
+        let mut doc = Document::new_with_id("a");
+        doc.mutable_properties().at("x").put_i64(1);
+        db.default_collection_or_error()
+            .unwrap()
+            .save_document(&mut doc)
+            .unwrap();
+        db.delete().unwrap();
+    }
+    assert!(
+        CUSTOM_MESSAGES.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the custom sink received no messages"
+    );
+
+    // Replacing the callback while logging is going on elsewhere must be safe
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let noisy = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let dir = tempdir::TempDir::new("cbl_custom_log2").unwrap();
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let db = Database::open(
+                    "noisy",
+                    Some(DatabaseConfiguration {
+                        directory: dir.path(),
+                        #[cfg(feature = "enterprise")]
+                        encryption_key: None,
+                    }),
+                )
+                .unwrap();
+                db.delete().unwrap();
+            }
+        })
+    };
+    for i in 0..200 {
+        set_custom_log_sink(CustomLogSink {
+            level: Level::Verbose,
+            callback: if i % 2 == 0 {
+                Some(count_messages)
+            } else {
+                None
+            },
+            domains: DomainMask::ALL,
+        });
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    noisy.join().unwrap();
+
+    set_custom_log_sink(CustomLogSink {
+        level: Level::None,
+        callback: None,
+        domains: DomainMask::ALL,
+    });
+}

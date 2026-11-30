@@ -25,7 +25,7 @@ use crate::c_api::FLSlice_Copy;
 use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_void};
 use std::fmt::{Debug, Formatter};
-use std::ptr::{self, drop_in_place};
+use std::ptr;
 use std::str;
 
 //////// SLICES
@@ -225,10 +225,4 @@ pub unsafe fn to_str<'a>(cstr: *const ::std::os::raw::c_char) -> Cow<'a, str> {
 // Convenience to convert a raw `char*` to an owned String
 pub unsafe fn to_string(cstr: *const ::std::os::raw::c_char) -> String {
     unsafe { to_str(cstr).to_string() }
-}
-
-pub unsafe fn free_cstr(cstr: *const ::std::os::raw::c_char) {
-    unsafe {
-        drop_in_place(cstr as *mut ::std::os::raw::c_char);
-    }
 }

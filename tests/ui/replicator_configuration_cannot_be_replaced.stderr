@@ -1,0 +1,5 @@
+error[E0616]: field `config` of struct `couchbase_lite::Replicator` is private
+ --> tests/ui/replicator_configuration_cannot_be_replaced.rs:6:16
+  |
+6 |     replicator.config = None;
+  |                ^^^^^^ private field
