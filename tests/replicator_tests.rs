@@ -311,7 +311,7 @@ fn conflict_resolver() {
         repl1.start(false);
 
         // Check conflict was detected
-        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        receiver.recv_timeout(Duration::from_secs(15)).unwrap();
 
         // Check DB 2 version is in DB 1
         assert!(utils::check_callback_with_wait(

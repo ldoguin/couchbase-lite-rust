@@ -376,38 +376,99 @@ impl CblRef for ProxySettings {
 /** A callback that can decide whether a particular document should be pushed or pulled. */
 pub type ReplicationFilter = Box<dyn Fn(&Document, bool, bool) -> bool + Send>;
 
+/// What the C callbacks receive as their `context`. The user's context comes first and the
+/// struct is `repr(C)`, so a pointer to it is also a valid pointer to the user's context (the
+/// property encryptor and decryptor callbacks rely on that).
+#[repr(C)]
+pub(crate) struct CallbackContext {
+    user: ReplicationConfigurationContext,
+    /// The per-collection callbacks, found again from a document's collection. The pointers
+    /// target `ReplicatorConfiguration::collections`, which the replicator keeps (unchanged)
+    /// for as long as the C replicator exists.
+    collections: Vec<CollectionEntry>,
+}
+
+struct CollectionEntry {
+    scope: String,
+    name: String,
+    callbacks: *const ReplicationCollection,
+}
+
+impl CallbackContext {
+    fn new(
+        user: ReplicationConfigurationContext,
+        collections: Option<&Vec<ReplicationCollection>>,
+    ) -> Self {
+        let collections = collections
+            .into_iter()
+            .flatten()
+            .map(|c| CollectionEntry {
+                scope: c.collection.scope().name(),
+                name: c.collection.name(),
+                callbacks: c,
+            })
+            .collect();
+        Self { user, collections }
+    }
+
+    /// The callbacks configured for the collection `document` belongs to.
+    fn collection_of(&self, document: &Document) -> Option<&ReplicationCollection> {
+        let collection = document.collection()?;
+        let (scope, name) = (collection.scope().name(), collection.name());
+        self.collections
+            .iter()
+            .find(|e| e.name == name && e.scope == scope)
+            // SAFETY: see `collections`
+            .map(|e| unsafe { &*e.callbacks })
+    }
+}
+
+unsafe fn run_filter(
+    context: *mut ::std::os::raw::c_void,
+    document: *mut CBLDocument,
+    flags: CBLDocumentFlags,
+    push: bool,
+) -> bool {
+    unsafe {
+        let context = &*(context as *const CallbackContext);
+        let document = Document::reference(document.cast::<CBLDocument>());
+        let (is_deleted, is_access_removed) = read_document_flags(flags);
+        let (own, shared) = if push {
+            (
+                context
+                    .collection_of(&document)
+                    .and_then(|c| c.push_filter.as_ref()),
+                context.user.push_filter.as_ref(),
+            )
+        } else {
+            (
+                context
+                    .collection_of(&document)
+                    .and_then(|c| c.pull_filter.as_ref()),
+                context.user.pull_filter.as_ref(),
+            )
+        };
+        // The collection's own filter wins over the replicator-wide one. With neither, the
+        // document is replicated.
+        own.or(shared)
+            .is_none_or(|callback| callback(&document, is_deleted, is_access_removed))
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn c_replication_push_filter(
     context: *mut ::std::os::raw::c_void,
     document: *mut CBLDocument,
     flags: CBLDocumentFlags,
 ) -> bool {
-    let repl_conf_context = context as *const ReplicationConfigurationContext;
-    let document = Document::reference(document.cast::<CBLDocument>());
-    let (is_deleted, is_access_removed) = read_document_flags(flags);
-
-    unsafe {
-        (*repl_conf_context)
-            .push_filter
-            .as_ref()
-            .is_some_and(|callback| callback(&document, is_deleted, is_access_removed))
-    }
+    unsafe { run_filter(context, document, flags, true) }
 }
 unsafe extern "C" fn c_replication_pull_filter(
     context: *mut ::std::os::raw::c_void,
     document: *mut CBLDocument,
     flags: CBLDocumentFlags,
 ) -> bool {
-    let repl_conf_context = context as *const ReplicationConfigurationContext;
-    let document = Document::reference(document.cast::<CBLDocument>());
-    let (is_deleted, is_access_removed) = read_document_flags(flags);
-
-    unsafe {
-        (*repl_conf_context)
-            .pull_filter
-            .as_ref()
-            .is_some_and(|callback| callback(&document, is_deleted, is_access_removed))
-    }
+    unsafe { run_filter(context, document, flags, false) }
 }
 fn read_document_flags(flags: CBLDocumentFlags) -> (bool, bool) {
     (flags & DELETED != 0, flags & ACCESS_REMOVED != 0)
@@ -416,7 +477,14 @@ fn read_document_flags(flags: CBLDocumentFlags) -> (bool, bool) {
 /** Conflict-resolution callback for use in replications. This callback will be invoked
 when the replicator finds a newer server-side revision of a document that also has local
 changes. The local and remote changes must be resolved before the document can be pushed
-to the server. */
+to the server.
+
+The arguments are the document ID and the local and remote revisions (`None` for one that was
+deleted). Return `remote`, `local`, a [`Document::mutable_copy`] of either with your changes, or
+`None` to resolve the conflict by deleting the document. The replicator takes over a document
+the resolver made, so don't keep using it afterwards. Build a merge from a mutable copy rather
+than from a new document: the library rejects a resolved document that isn't in the same
+collection as the conflicting one. */
 pub type ConflictResolver =
     Box<dyn Fn(&str, Option<Document>, Option<Document>) -> Option<Document> + Send>;
 
@@ -426,28 +494,39 @@ unsafe extern "C" fn c_replication_conflict_resolver(
     local_document: *const CBLDocument,
     remote_document: *const CBLDocument,
 ) -> *const CBLDocument {
-    let repl_conf_context = context as *const ReplicationConfigurationContext;
-
     unsafe {
+        let context = &*(context as *const CallbackContext);
         let doc_id = document_id.to_string().unwrap_or_default();
-        let local_document = if local_document.is_null() {
-            None
-        } else {
-            Some(Document::reference(local_document as *mut CBLDocument))
-        };
-        let remote_document = if remote_document.is_null() {
-            None
-        } else {
-            Some(Document::reference(remote_document as *mut CBLDocument))
+        let local = (!local_document.is_null())
+            .then(|| Document::reference(local_document as *mut CBLDocument));
+        let remote = (!remote_document.is_null())
+            .then(|| Document::reference(remote_document as *mut CBLDocument));
+
+        // The collection's own resolver wins over the replicator-wide one.
+        let own = local
+            .as_ref()
+            .or(remote.as_ref())
+            .and_then(|d| context.collection_of(d))
+            .and_then(|c| c.conflict_resolver.as_ref());
+        let Some(resolver) = own.or(context.user.conflict_resolver.as_ref()) else {
+            // No resolver: keep the library default, which is the local revision. (Returning
+            // null here would resolve the conflict by deleting the document.)
+            return local_document;
         };
 
-        (*repl_conf_context)
-            .conflict_resolver
-            .as_ref()
-            .map_or(ptr::null(), |callback| {
-                callback(&doc_id, local_document, remote_document)
-                    .map_or(ptr::null(), |d| d.get_ref() as *const CBLDocument)
-            })
+        match resolver(&doc_id, local, remote) {
+            // The resolver chose to delete the document
+            None => ptr::null(),
+            Some(resolved) => {
+                let resolved_ref = resolved.get_ref() as *const CBLDocument;
+                if resolved_ref != local_document && resolved_ref != remote_document {
+                    // A document the resolver made: the replicator releases it once it has
+                    // saved it, so our reference is handed over instead of dropped.
+                    std::mem::forget(resolved);
+                }
+                resolved_ref
+            }
+        }
     }
 }
 
@@ -879,20 +958,28 @@ pub struct ReplicationCollection {
 }
 
 impl ReplicationCollection {
-    pub fn to_cbl_replication_collection(&self) -> CBLReplicationCollection {
+    /// A callback is installed when this collection has one of its own, or when the
+    /// replicator-wide `shared` context has one, which then applies to every collection.
+    fn to_cbl_replication_collection(
+        &self,
+        shared: &ReplicationConfigurationContext,
+    ) -> CBLReplicationCollection {
         CBLReplicationCollection {
             collection: self.collection.get_ref(),
             conflictResolver: self
                 .conflict_resolver
                 .as_ref()
+                .or(shared.conflict_resolver.as_ref())
                 .and(Some(c_replication_conflict_resolver)),
             pushFilter: self
                 .push_filter
                 .as_ref()
+                .or(shared.push_filter.as_ref())
                 .and(Some(c_replication_push_filter)),
             pullFilter: self
                 .pull_filter
                 .as_ref()
+                .or(shared.pull_filter.as_ref())
                 .and(Some(c_replication_pull_filter)),
             channels: self.channels.get_ref(),
             documentIDs: self.document_ids.get_ref(),
@@ -963,7 +1050,7 @@ pub struct Replicator {
     // replicator exists would leave it calling freed memory.
     config: Option<ReplicatorConfiguration>,
     _headers: Option<MutableDict>,
-    _context: Option<Box<ReplicationConfigurationContext>>,
+    _context: Option<Box<CallbackContext>>,
     change_listeners: ReplicatorsListeners<ReplicatorChangeListener>,
     document_listeners: ReplicatorsListeners<ReplicatedDocumentListener>,
     // Keeps the default collection alive when using the legacy `database` config path,
@@ -999,6 +1086,7 @@ impl Replicator {
         context: Box<ReplicationConfigurationContext>,
     ) -> Result<Self> {
         unsafe {
+            let context = Box::new(CallbackContext::new(*context, config.collections.as_ref()));
             let headers = MutableDict::from_hashmap(&config.headers);
 
             // Build the CBLCollectionConfiguration list.
@@ -1027,20 +1115,23 @@ impl Replicator {
                 if let Some(collections) = config.collections.as_ref() {
                     collections
                         .iter()
-                        .map(|c| c.to_cbl_replication_collection())
+                        .map(|c| c.to_cbl_replication_collection(&context.user))
                         .collect()
                 } else if let Some(col_ptr) = legacy_col_ptr {
                     vec![CBLReplicationCollection {
                         collection: col_ptr,
                         conflictResolver: context
+                            .user
                             .conflict_resolver
                             .as_ref()
                             .and(Some(c_replication_conflict_resolver)),
                         pushFilter: context
+                            .user
                             .push_filter
                             .as_ref()
                             .and(Some(c_replication_push_filter)),
                         pullFilter: context
+                            .user
                             .pull_filter
                             .as_ref()
                             .and(Some(c_replication_pull_filter)),
@@ -1077,21 +1168,21 @@ impl Replicator {
                     .as_ref()
                     .map_or(slice::NULL_SLICE, |c| slice::from_bytes(c).get_ref()),
                 #[cfg(feature = "enterprise")]
-                documentPropertyEncryptor: if context.collection_property_encryptor.is_some()
-                    || context.field_encryption_key.is_some()
+                documentPropertyEncryptor: if context.user.collection_property_encryptor.is_some()
+                    || context.user.field_encryption_key.is_some()
                 {
                     Some(c_collection_property_encryptor)
-                } else if context.default_collection_property_encryptor.is_some() {
+                } else if context.user.default_collection_property_encryptor.is_some() {
                     Some(c_default_collection_property_encryptor)
                 } else {
                     None
                 },
                 #[cfg(feature = "enterprise")]
-                documentPropertyDecryptor: if context.collection_property_decryptor.is_some()
-                    || context.field_encryption_key.is_some()
+                documentPropertyDecryptor: if context.user.collection_property_decryptor.is_some()
+                    || context.user.field_encryption_key.is_some()
                 {
                     Some(c_collection_property_decryptor)
-                } else if context.default_collection_property_decryptor.is_some() {
+                } else if context.user.default_collection_property_decryptor.is_some() {
                     Some(c_default_collection_property_decryptor)
                 } else {
                     None

@@ -17,9 +17,10 @@
 
 use crate::{
     c_api::{
-        CBLDocument, CBLDocument_Create, CBLDocument_CreateJSON, CBLDocument_CreateWithID,
-        CBLDocument_ID, CBLDocument_MutableProperties, CBLDocument_Properties,
-        CBLDocument_RevisionID, CBLDocument_Sequence, CBLDocument_SetJSON, CBLDocument_Timestamp,
+        CBLDocument, CBLDocument_Collection, CBLDocument_Create, CBLDocument_CreateJSON,
+        CBLDocument_CreateWithID, CBLDocument_ID, CBLDocument_MutableCopy,
+        CBLDocument_MutableProperties, CBLDocument_Properties, CBLDocument_RevisionID,
+        CBLDocument_Sequence, CBLDocument_SetJSON, CBLDocument_Timestamp,
         CBLDocument_SetProperties, CBLError, kCBLConcurrencyControlFailOnConflict,
         kCBLConcurrencyControlLastWriteWins, CBLDocumentChange, CBLCollection,
         CBLCollection_GetDocument, CBLCollection_GetMutableDocument, CBLCollection_SaveDocument,
@@ -452,6 +453,22 @@ impl Document {
     /// If the document has not been saved yet, this method returns None.
     pub fn revision_id(&self) -> Option<&str> {
         unsafe { CBLDocument_RevisionID(self.get_ref()).as_str() }
+    }
+
+    /// A new, modifiable copy of the document, with the same ID and revision history. Saving it
+    /// replaces the document the copy was made from. Use it to build a merged document in a
+    /// conflict resolver.
+    pub fn mutable_copy(&self) -> Self {
+        unsafe { Self::take_ownership(CBLDocument_MutableCopy(self.get_ref())) }
+    }
+
+    /// The collection the document belongs to, or `None` for a new document that hasn't been
+    /// saved yet.
+    pub fn collection(&self) -> Option<Collection> {
+        unsafe {
+            let collection = CBLDocument_Collection(self.get_ref());
+            (!collection.is_null()).then(|| Collection::reference(collection))
+        }
     }
 
     /// The hybrid logical timestamp, in nanoseconds since the Unix epoch, at which the document's
