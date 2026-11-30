@@ -15,10 +15,12 @@ bitflags = "2.9.0"
 enum_primitive = "0.1.1"
 aes-gcm = { version = "0.10", optional = true }
 getrandom = { version = "0.2", optional = true }
+serde = { version = "1", optional = true, features = ["derive"] }
 
 [dev-dependencies]
 lazy_static = "1.5.0"
 regex = "1.11.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempdir = "0.3.7"
 
@@ -60,5 +62,8 @@ incremental = false
 # - Certificate-based replication auth (Authenticator::create_certificate)
 # - Server certificate inspection (Replicator::server_certificate)
 enterprise = ["dep:aes-gcm", "dep:getrandom"]
+
+# Serde integration: (de)serialize Rust types straight to/from Fleece and document properties.
+serde = ["dep:serde"]
 
 unsafe-threads-test = []

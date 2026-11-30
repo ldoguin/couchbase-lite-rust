@@ -15,6 +15,23 @@
 // limitations under the License.
 //
 
+//! Blobs: binary content stored in a database and referenced from documents.
+//!
+//! Blob content is always stored in the database first, then referenced:
+//!
+//! ```ignore
+//! let cover: BlobRef = db.create_blob(&png, "image/png")?;     // content stored now
+//! doc.mutable_properties().at("cover").put_blob(&cover);       // just a reference
+//! let bytes = cover.load(&db)?;
+//! ```
+//!
+//! Large content can be streamed in with [`Database::blob_writer`] and read back as a stream
+//! with [`BlobRef::open`] and [`Blob::open_content`].
+//!
+//! Couchbase Lite C also allows blobs whose content is only stored when their document is
+//! saved. That content is silently lost if the blob object is released before the save, so this
+//! API does not expose such blobs at all.
+
 use crate::{
     CblRef, Database, Dict, FleeceReference, MutableDict, Result, Slot, check_io, check_ptr,
     failure, release, retain,
@@ -24,14 +41,129 @@ use crate::{
         CBLBlobWriter_Close, CBLBlobWriter_Create, CBLBlobWriter_Write, CBLBlob_Content,
         CBLBlob_ContentType, CBLBlob_CreateWithData, CBLBlob_CreateWithStream, CBLBlob_Digest,
         CBLBlob_Length, CBLBlob_OpenContentStream, CBLBlob_Properties, CBLDatabase_GetBlob,
-        CBLDatabase_SaveBlob, CBLError, FLDict_GetBlob, FLSlot_SetBlob, FLValue_AsDict,
+        CBLDatabase_SaveBlob, CBLError, FLDict_GetBlob, FLValue_AsDict,
     },
 };
 
 use std::ffi::c_void;
-use std::marker::PhantomData;
 
-/// A binary attachment to a Document
+//////// CREATING BLOBS
+
+impl Database {
+    /// Stores `data` as a blob in this database and returns a reference to it, which documents
+    /// can store with [`Slot::put_blob`] (or by serializing it, with feature `serde`).
+    ///
+    /// The content stays in the database while a document references it; unreferenced content
+    /// is removed when the database is compacted.
+    pub fn create_blob(&self, data: &[u8], content_type: &str) -> Result<BlobRef> {
+        let blob = unsafe {
+            Blob {
+                cbl_ref: CBLBlob_CreateWithData(
+                    from_str(content_type).get_ref(),
+                    from_bytes(data).get_ref(),
+                ),
+            }
+        };
+        blob.store(self)
+    }
+
+    /// Opens a stream to write a blob's content piece by piece; call [`BlobWriter::finish`]
+    /// to store it and get its reference.
+    pub fn blob_writer(&self) -> Result<BlobWriter<'_>> {
+        unsafe {
+            check_ptr(
+                |err| CBLBlobWriter_Create(self.get_ref(), err),
+                |stream| BlobWriter {
+                    stream_ref: stream,
+                    db: self,
+                },
+            )
+        }
+    }
+}
+
+//////// BLOB REFERENCES
+
+/// A reference to blob content stored in a database, as it appears in document properties
+/// (`{"@type":"blob", "digest":…, "length":…, "content_type":…}`).
+///
+/// It is obtained from [`Database::create_blob`], [`BlobWriter::finish`], [`Blob::to_ref`],
+/// or by deserializing a stored document (feature `serde`), so it always names content that was
+/// stored in some database. A reference read from untrusted input, or copied from another
+/// database, may not: [`missing_blobs`] finds those.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        try_from = "crate::fleece_serde::BlobRepr",
+        into = "crate::fleece_serde::BlobRepr"
+    )
+)]
+pub struct BlobRef {
+    pub(crate) digest: String,
+    pub(crate) length: u64,
+    pub(crate) content_type: Option<String>,
+}
+
+impl BlobRef {
+    /// Base64 SHA-1 digest identifying the content, e.g. `"sha1-…"`.
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// Length of the content in bytes.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// MIME type of the content, if known.
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
+    }
+
+    /// Whether the content is stored in `db`.
+    pub fn exists(&self, db: &Database) -> Result<bool> {
+        Ok(Blob::get_from_database(db, &self.digest)?.is_some())
+    }
+
+    /// Opens the stored blob, to read its content (possibly as a stream).
+    /// Fails with `NotFound` if the content is not in `db`.
+    pub fn open(&self, db: &Database) -> Result<Blob> {
+        Blob::lookup(db, &self.to_mutable_dict())?
+            .ok_or_else(|| crate::Error::cbl_error(crate::CouchbaseLiteError::NotFound))
+    }
+
+    /// Reads the whole content from `db`. This can allocate a lot of memory for large blobs;
+    /// use [`BlobRef::open`] and [`Blob::open_content`] to stream it instead.
+    pub fn load(&self, db: &Database) -> Result<Vec<u8>> {
+        self.open(db)?.load_content()
+    }
+
+    fn to_mutable_dict(&self) -> MutableDict {
+        let mut dict = MutableDict::new();
+        dict.at("@type").put_string("blob");
+        dict.at("digest").put_string(&self.digest);
+        dict.at("length").put_i64(self.length as i64);
+        if let Some(content_type) = &self.content_type {
+            dict.at("content_type").put_string(content_type);
+        }
+        dict
+    }
+}
+
+impl Slot<'_> {
+    /// Stores a reference to a stored blob in an Array or Dict. This is how documents get blobs.
+    pub fn put_blob(self, blob: &BlobRef) {
+        self.put_value(&blob.to_mutable_dict().as_dict());
+    }
+}
+
+//////// STORED BLOBS
+
+/// A handle on blob content stored in a database, for reading it.
+/// Get one from [`BlobRef::open`], or from a document property with
+/// [`FleeceReference::as_blob`].
 pub struct Blob {
     pub(crate) cbl_ref: *const CBLBlob,
 }
@@ -44,29 +176,6 @@ impl CblRef for Blob {
 }
 
 impl Blob {
-    //////// CREATION
-
-    /// Creates a new blob, given its contents as a byte array.
-    pub fn new_from_data(data: &[u8], content_type: &str) -> Self {
-        unsafe {
-            let blob = CBLBlob_CreateWithData(
-                from_str(content_type).get_ref(),
-                from_bytes(data).get_ref(),
-            );
-            Self { cbl_ref: blob }
-        }
-    }
-
-    /// Creates a new blob from data that has has been written to a [`Writer`].
-    /// You should then add the blob to a document as a property, using [`Slot::put_blob`].
-    pub fn new_from_stream(mut stream: BlobWriter, content_type: &str) -> Self {
-        unsafe {
-            let blob = CBLBlob_CreateWithStream(from_str(content_type).get_ref(), stream.get_ref());
-            stream.stream_ref = std::ptr::null_mut(); // stop `drop` from closing the stream
-            Self { cbl_ref: blob }
-        }
-    }
-
     /// called by FleeceReference::as_blob()
     pub(crate) fn from_value<V: FleeceReference>(value: &V) -> Option<Self> {
         unsafe {
@@ -81,7 +190,28 @@ impl Blob {
         }
     }
 
+    /// Saves a newly created blob's content and returns its reference.
+    fn store(self, db: &Database) -> Result<BlobRef> {
+        unsafe {
+            let mut err = CBLError::default();
+            if CBLDatabase_SaveBlob(db.get_ref(), self.get_ref() as *mut CBLBlob, &mut err) {
+                Ok(self.to_ref())
+            } else {
+                failure(err)
+            }
+        }
+    }
+
     //////// ACCESSORS
+
+    /// The reference to store in documents.
+    pub fn to_ref(&self) -> BlobRef {
+        BlobRef {
+            digest: self.digest().to_owned(),
+            length: self.length(),
+            content_type: self.content_type().map(str::to_owned),
+        }
+    }
 
     /// The length of the content data in bytes
     pub fn length(&self) -> u64 {
@@ -126,21 +256,7 @@ impl Blob {
         )
     }
 
-    //////// DATABASE PERSISTENCE
-
-    /// Save this blob to the database standalone (without attaching to a document).
-    /// Returns the blob's digest string (e.g. `"sha1-abc123..."`).
-    pub fn save_to_database(&mut self, db: &Database) -> Result<String> {
-        unsafe {
-            let mut err = CBLError::default();
-            let ok = CBLDatabase_SaveBlob(db.get_ref(), self.get_ref() as *mut CBLBlob, &mut err);
-            if ok {
-                Ok(self.digest().to_string())
-            } else {
-                failure(err)
-            }
-        }
-    }
+    //////// DATABASE LOOKUP
 
     /// Delete a standalone blob from the database by compacting and verifying removal.
     ///
@@ -163,10 +279,17 @@ impl Blob {
 
     /// Retrieve a blob from the database by its SHA-1 digest string.
     /// Returns `None` if no such blob exists.
+    /// The returned blob only knows its digest: its length and content type come from the
+    /// document metadata, so prefer [`BlobRef::open`] when you have a reference.
     pub fn get_from_database(db: &Database, digest: &str) -> Result<Option<Blob>> {
         let mut props = MutableDict::new();
         props.at("@type").put_string("blob");
         props.at("digest").put_string(digest);
+        Self::lookup(db, &props)
+    }
+
+    /// Looks up stored content; the blob's metadata is taken from `props`.
+    fn lookup(db: &Database, props: &MutableDict) -> Result<Option<Blob>> {
         unsafe {
             let mut err = CBLError::default();
             let ptr = CBLDatabase_GetBlob(
@@ -205,12 +328,65 @@ impl Clone for Blob {
     }
 }
 
-//////// BLOB ADDITIONS FOR ARRAY / DICT:
+//////// BLOB REFERENCE CHECKS
 
-impl Slot<'_> {
-    /// Stores a Blob reference in an Array or Dict. This is how you add a Blob to a Document.
-    pub fn put_blob(self, blob: &mut Blob) {
-        unsafe { FLSlot_SetBlob(self.get_ref(), blob.get_ref() as *mut CBLBlob) }
+/// A blob referenced from a document's properties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobReference {
+    /// Where the blob is in the document, e.g. `photo.thumbnails[0]`.
+    pub path: String,
+    /// The blob's digest.
+    pub digest: String,
+}
+
+/// Lists every blob referenced by the document's properties, at any depth.
+pub fn blob_references(doc: &crate::Document) -> Vec<BlobReference> {
+    let mut out = Vec::new();
+    collect_references(doc.properties().as_value(), String::new(), &mut out);
+    out
+}
+
+/// Lists the blobs referenced by `doc` whose content is not stored in `db`. Only references
+/// that came from outside this database (untrusted input, another database) can be missing.
+/// Saving a document with such references succeeds, but reading those blobs later fails.
+pub fn missing_blobs(db: &Database, doc: &crate::Document) -> Result<Vec<BlobReference>> {
+    let mut missing = Vec::new();
+    for reference in blob_references(doc) {
+        if Blob::get_from_database(db, &reference.digest)?.is_none() {
+            missing.push(reference);
+        }
+    }
+    Ok(missing)
+}
+
+fn collect_references(value: crate::Value, path: String, out: &mut Vec<BlobReference>) {
+    use crate::ValueType;
+    match value.get_type() {
+        ValueType::Dict => {
+            if value.is_blob() {
+                if let Some(digest) = value.as_dict().get("digest").as_string() {
+                    out.push(BlobReference {
+                        path,
+                        digest: digest.to_owned(),
+                    });
+                }
+                return;
+            }
+            for (key, v) in value.as_dict() {
+                let child = if path.is_empty() {
+                    key
+                } else {
+                    format!("{path}.{key}")
+                };
+                collect_references(v, child, out);
+            }
+        }
+        ValueType::Array => {
+            for (i, v) in value.as_array().iter().enumerate() {
+                collect_references(v, format!("{path}[{i}]"), out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -254,11 +430,11 @@ impl Drop for BlobReader<'_> {
 
 //////// BLOB WRITER
 
-/// A stream for writing data that will become a Blob's contents.
-/// After you're done writing the data, call [`Blob::new_from_stream`], then add the Blob to a document property via [`Slot::put_blob`].
+/// A stream for writing a blob's content piece by piece, from [`Database::blob_writer`].
+/// Call [`BlobWriter::finish`] to store the content; dropping the writer discards it.
 pub struct BlobWriter<'d> {
     stream_ref: *mut CBLBlobWriteStream,
-    db: PhantomData<&'d mut Database>,
+    db: &'d Database,
 }
 
 impl CblRef for BlobWriter<'_> {
@@ -268,18 +444,16 @@ impl CblRef for BlobWriter<'_> {
     }
 }
 
-impl<'d> BlobWriter<'d> {
-    pub fn new(db: &'d mut Database) -> Result<BlobWriter<'d>> {
-        unsafe {
-            let db_ref = db.get_ref();
-            check_ptr(
-                |err| CBLBlobWriter_Create(db_ref, err),
-                move |stream| BlobWriter {
-                    stream_ref: stream,
-                    db: PhantomData,
-                },
-            )
-        }
+impl BlobWriter<'_> {
+    /// Stores the written content in the database and returns its reference.
+    pub fn finish(mut self, content_type: &str) -> Result<BlobRef> {
+        let blob = unsafe {
+            let blob = CBLBlob_CreateWithStream(from_str(content_type).get_ref(), self.get_ref());
+            // The stream now belongs to the blob: stop `drop` from closing it.
+            self.stream_ref = std::ptr::null_mut();
+            Blob { cbl_ref: blob }
+        };
+        blob.store(self.db)
     }
 }
 
@@ -305,6 +479,8 @@ impl std::io::Write for BlobWriter<'_> {
 
 impl Drop for BlobWriter<'_> {
     fn drop(&mut self) {
-        unsafe { CBLBlobWriter_Close(self.get_ref()) }
+        if !self.stream_ref.is_null() {
+            unsafe { CBLBlobWriter_Close(self.get_ref()) }
+        }
     }
 }

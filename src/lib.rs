@@ -42,7 +42,10 @@ pub mod document;
 pub mod encryptable;
 pub mod error;
 pub mod fleece;
+pub mod fleece_encoder;
 pub mod fleece_mutable;
+#[cfg(feature = "serde")]
+pub mod fleece_serde;
 pub mod index;
 pub mod logging;
 #[cfg(feature = "enterprise")]
@@ -75,7 +78,12 @@ pub use database::*;
 pub use document::*;
 pub use error::*;
 pub use fleece::*;
+pub use fleece_encoder::Encoder;
 pub use fleece_mutable::*;
+#[cfg(feature = "serde")]
+pub use fleece_serde::{from_value, to_fleece, SerdeError, SerdeResult};
+#[cfg(all(feature = "serde", feature = "enterprise"))]
+pub use fleece_serde::Encrypted;
 pub use query::*;
 pub use replicator::*;
 #[cfg(feature = "enterprise")]
