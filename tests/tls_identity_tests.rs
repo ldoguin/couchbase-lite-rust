@@ -141,3 +141,72 @@ fn tls_identity_with_key_pair_and_certs() {
     // the important invariant is no panic or SIGSEGV.
     let _ = result;
 }
+
+// ── persistent identities (platform keystore) ─────────────────────────────────
+
+/// Identities created with a label live in the platform keystore (CNG on Windows, the Keychain
+/// on Apple platforms) and can be found and deleted by it. The C library has no keystore on Linux
+/// and Android.
+#[cfg(all(
+    feature = "enterprise",
+    not(any(target_os = "linux", target_os = "android"))
+))]
+mod persistent {
+    use super::*;
+
+    /// Deletes the test's identity from the keystore even if the test fails half way.
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = TLSIdentity::delete_with_label(&self.0);
+        }
+    }
+
+    #[test]
+    fn tls_identity_lookup_and_delete_by_label() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let label = format!("couchbase-lite-rust-test-{}-{nanos}", std::process::id());
+        let _cleanup = Cleanup(label.clone());
+
+        assert!(
+            TLSIdentity::with_label(&label).unwrap().is_none(),
+            "no identity under a fresh label"
+        );
+
+        let mut attrs = MutableDict::new();
+        attrs.at("CN").put_string("persistent-test");
+        let created = TLSIdentity::create(true, &attrs, None, Some(&label))
+            .expect("create persistent identity");
+
+        // Found by its label, and it is the same identity
+        let found = TLSIdentity::with_label(&label)
+            .expect("look up by label")
+            .expect("the identity was persisted");
+        assert!(
+            found
+                .certificates()
+                .subject_name()
+                .contains("persistent-test")
+        );
+        assert_eq!(
+            found.certificates().data(false),
+            created.certificates().data(false)
+        );
+
+        // ...and by its certificate chain
+        let by_certs = TLSIdentity::with_certs(&created.certificates()).expect("look up by certs");
+        assert_eq!(
+            by_certs.certificates().data(false),
+            created.certificates().data(false)
+        );
+
+        TLSIdentity::delete_with_label(&label).expect("delete");
+        assert!(
+            TLSIdentity::with_label(&label).unwrap().is_none(),
+            "gone after delete"
+        );
+    }
+}

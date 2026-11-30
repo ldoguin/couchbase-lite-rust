@@ -296,3 +296,54 @@ fn listener_connection_count_tracks_peers() {
     peer1_db.delete().unwrap();
     peer2_db.delete().unwrap();
 }
+
+/// The correlation ID ties a replication session to the remote endpoint's logs: it is unknown
+/// until the remote sends one.
+#[test]
+#[cfg(feature = "enterprise")]
+fn replicator_correlation_id() {
+    utils::init_logging();
+    let tmp = tempdir::TempDir::new("p2p_corr").unwrap();
+
+    let listener_db = open_db("listener", tmp.path());
+    let peer_db = open_db("peer", tmp.path());
+
+    let coll = listener_db.default_collection_or_error().unwrap();
+    let listener = UrlEndpointListener::new(ListenerConfiguration {
+        collections: vec![coll],
+        port: 0,
+        tls_identity: None,
+        authenticator: None,
+        ..Default::default()
+    })
+    .expect("create listener");
+    listener.start().expect("start listener");
+    let url = format!("ws://127.0.0.1:{}/listener", listener.port());
+
+    let mut rep = Replicator::new(peer_config(&peer_db, &url), default_context()).unwrap();
+    assert_eq!(
+        rep.correlation_id(),
+        None,
+        "nothing to correlate before connecting"
+    );
+
+    rep.start(false);
+    put_doc(&listener_db, "doc", "k", "v");
+    assert!(
+        wait_for(15, || has_doc(&peer_db, "doc")),
+        "peer did not sync"
+    );
+
+    let mut id = None;
+    wait_for(5, || {
+        id = rep.correlation_id();
+        id.is_some()
+    });
+    let id = id.expect("the listener sent a correlation id");
+    assert!(!id.is_empty());
+
+    rep.stop(Some(5));
+    listener.stop();
+    listener_db.delete().unwrap();
+    peer_db.delete().unwrap();
+}

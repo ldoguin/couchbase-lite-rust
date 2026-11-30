@@ -35,13 +35,13 @@ use crate::{
         CBLReplicator_AddChangeListener, CBLReplicator_AddDocumentReplicationListener,
         CBLReplicator_Config, CBLReplicator_Create, CBLReplicator_IsDocumentPending,
         CBLReplicator_PendingDocumentIDs, CBLReplicator_SetHostReachable,
-        CBLReplicator_SetSuspended, CBLReplicator_Start, CBLReplicator_Status, CBLReplicator_Stop,
-        FLDict, FLString, kCBLDocumentFlagsAccessRemoved, kCBLDocumentFlagsDeleted, kCBLProxyHTTP,
-        kCBLProxyHTTPS, kCBLReplicatorBusy, kCBLReplicatorConnecting, kCBLReplicatorIdle,
-        kCBLReplicatorOffline, kCBLReplicatorStopped, kCBLReplicatorTypePull,
-        kCBLReplicatorTypePush, kCBLReplicatorTypePushAndPull, CBLReplicator_IsDocumentPending2,
-        CBLReplicator_PendingDocumentIDs2, CBLReplicationCollection, CBLCollection,
-        CBLDatabase_DefaultCollection,
+        CBLReplicator_CorrelationID, CBLReplicator_SetSuspended, CBLReplicator_Start,
+        CBLReplicator_Status, CBLReplicator_Stop, FLDict, FLString, kCBLDocumentFlagsAccessRemoved,
+        kCBLDocumentFlagsDeleted, kCBLProxyHTTP, kCBLProxyHTTPS, kCBLReplicatorBusy,
+        kCBLReplicatorConnecting, kCBLReplicatorIdle, kCBLReplicatorOffline, kCBLReplicatorStopped,
+        kCBLReplicatorTypePull, kCBLReplicatorTypePush, kCBLReplicatorTypePushAndPull,
+        CBLReplicator_IsDocumentPending2, CBLReplicator_PendingDocumentIDs2,
+        CBLReplicationCollection, CBLCollection, CBLDatabase_DefaultCollection,
     },
     MutableArray, Listener,
     collection::Collection,
@@ -1071,6 +1071,13 @@ impl Replicator {
         unsafe {
             CBLReplicator_SetSuspended(self.get_ref(), suspended);
         }
+    }
+
+    /** Returns the ID used to correlate this replication session with the remote endpoint, for
+    logging and diagnostics. It is `None` until the replicator receives one from the remote
+    endpoint (so before it has connected, and for endpoints that don't send one). */
+    pub fn correlation_id(&self) -> Option<String> {
+        unsafe { CBLReplicator_CorrelationID(self.get_ref()).to_string() }
     }
 
     /** Returns the replicator's current status. */

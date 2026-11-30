@@ -65,12 +65,17 @@ fn pending_document_ids_before_and_after_push() {
         );
 
         repl.start(false);
+        // `start` is asynchronous, and a replicator that hasn't started yet reports `Stopped` just
+        // like one that has finished: wait for the outcome (nothing left to push, and stopped).
         assert!(
             check_callback_with_wait(
-                || repl.status().activity == ReplicatorActivityLevel::Stopped,
+                || repl.status().activity == ReplicatorActivityLevel::Stopped
+                    && repl
+                        .pending_document_ids()
+                        .is_ok_and(|pending| pending.is_empty()),
                 Some(10)
             ),
-            "replicator did not stop after push"
+            "replicator did not finish the push"
         );
 
         let after = repl.pending_document_ids().expect("pending after push");
@@ -106,12 +111,15 @@ fn is_document_pending_reflects_push_state() {
         );
 
         repl.start(false);
+        // `start` is asynchronous, and a replicator that hasn't started yet reports `Stopped` just
+        // like one that has finished: wait for the outcome (the document pushed, and stopped).
         assert!(
             check_callback_with_wait(
-                || repl.status().activity == ReplicatorActivityLevel::Stopped,
+                || repl.status().activity == ReplicatorActivityLevel::Stopped
+                    && repl.is_document_pending("pushed-doc") == Ok(false),
                 Some(10)
             ),
-            "replicator did not stop"
+            "replicator did not finish the push"
         );
 
         assert!(

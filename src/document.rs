@@ -19,7 +19,7 @@ use crate::{
     c_api::{
         CBLDocument, CBLDocument_Create, CBLDocument_CreateJSON, CBLDocument_CreateWithID,
         CBLDocument_ID, CBLDocument_MutableProperties, CBLDocument_Properties,
-        CBLDocument_RevisionID, CBLDocument_Sequence, CBLDocument_SetJSON,
+        CBLDocument_RevisionID, CBLDocument_Sequence, CBLDocument_SetJSON, CBLDocument_Timestamp,
         CBLDocument_SetProperties, CBLError, kCBLConcurrencyControlFailOnConflict,
         kCBLConcurrencyControlLastWriteWins, CBLDocumentChange, CBLCollection,
         CBLCollection_GetDocument, CBLCollection_GetMutableDocument, CBLCollection_SaveDocument,
@@ -452,6 +452,12 @@ impl Document {
     /// If the document has not been saved yet, this method returns None.
     pub fn revision_id(&self) -> Option<&str> {
         unsafe { CBLDocument_RevisionID(self.get_ref()).as_str() }
+    }
+
+    /// The hybrid logical timestamp, in nanoseconds since the Unix epoch, at which the document's
+    /// current revision was created. It is 0 for a document that hasn't been saved yet.
+    pub fn timestamp(&self) -> u64 {
+        unsafe { CBLDocument_Timestamp(self.get_ref()) }
     }
 
     /// Returns a document's current sequence in the local database.

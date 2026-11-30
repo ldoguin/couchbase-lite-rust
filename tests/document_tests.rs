@@ -386,3 +386,38 @@ fn database_document_expiration() {
         panic!("The document is still present 10 seconds after its expiration time");
     });
 }
+
+// The revision timestamp is a hybrid logical clock in nanoseconds since the epoch.
+#[test]
+fn document_timestamp() {
+    utils::with_db(|db| {
+        let mut document = Document::new_with_id("ts");
+        assert_eq!(
+            document.timestamp(),
+            0,
+            "unsaved documents have no revision yet"
+        );
+
+        document.mutable_properties().at("v").put_i64(1);
+        default_collection(db).save_document(&mut document).unwrap();
+        let first = document.timestamp();
+        assert!(first > 0);
+
+        // In nanoseconds since the epoch: within a minute of now
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64;
+        assert!(
+            first.abs_diff(now) < 60_000_000_000,
+            "{first} is not close to {now}"
+        );
+
+        // It is the revision's: a reload has the same one, and a new revision has a later one
+        let mut loaded = default_collection(db).get_document("ts").unwrap();
+        assert_eq!(loaded.timestamp(), first);
+        loaded.mutable_properties().at("v").put_i64(2);
+        default_collection(db).save_document(&mut loaded).unwrap();
+        assert!(loaded.timestamp() > first);
+    });
+}

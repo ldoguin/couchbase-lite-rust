@@ -298,6 +298,56 @@ impl TLSIdentity {
         }
     }
 
+    /// Returns the persistent identity stored in the platform keystore under `label` (see the
+    /// `label` of [`TLSIdentity::create`]), or `None` if there is none.
+    ///
+    /// Not available on Linux and Android, where the C library has no persistent keystore.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    pub fn with_label(label: &str) -> Result<Option<Self>> {
+        unsafe {
+            let mut err = CBLError::default();
+            let label = from_str(label);
+            let ptr = crate::c_api::CBLTLSIdentity_IdentityWithLabel(label.get_ref(), &mut err);
+            if !ptr.is_null() {
+                Ok(Some(Self::take_ownership(ptr)))
+            } else if err.code == 0 {
+                Ok(None)
+            } else {
+                failure(err)
+            }
+        }
+    }
+
+    /// Deletes the persistent identity stored in the platform keystore under `label`. (On Windows,
+    /// deleting a label that has no identity is not an error.)
+    ///
+    /// Not available on Linux and Android, where the C library has no persistent keystore.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    pub fn delete_with_label(label: &str) -> Result<()> {
+        unsafe {
+            let label = from_str(label);
+            crate::check_bool(|err| {
+                crate::c_api::CBLTLSIdentity_DeleteIdentityWithLabel(label.get_ref(), err)
+            })
+        }
+    }
+
+    /// Returns the persistent identity in the platform keystore that goes with the certificate
+    /// chain `certs` (its key pair is looked up by the first certificate).
+    ///
+    /// Not available on Linux and Android, where the C library has no persistent keystore.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    pub fn with_certs(certs: &Cert) -> Result<Self> {
+        unsafe {
+            let mut err = CBLError::default();
+            let ptr = crate::c_api::CBLTLSIdentity_IdentityWithCerts(certs.cbl_ref, &mut err);
+            if ptr.is_null() {
+                return failure(err);
+            }
+            Ok(Self::take_ownership(ptr))
+        }
+    }
+
     /// Returns the first certificate in the identity's chain.
     pub fn certificates(&self) -> Cert {
         unsafe {
