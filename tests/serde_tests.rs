@@ -362,7 +362,11 @@ fn encrypted_matches_native_encryptable() {
             account
         );
         // The native API reads it back too (only valid on a document loaded from the database)
-        let encryptable = doc.properties().get("iban").get_encryptable_value();
+        let encryptable = doc
+            .properties()
+            .get("iban")
+            .get_encryptable_value()
+            .expect("loaded encryptable");
         assert_eq!(encryptable.get_value().as_string(), Some("FR76 0000"));
 
         // A native encryptable deserializes as Encrypted<T>

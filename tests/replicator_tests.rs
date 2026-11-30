@@ -576,7 +576,9 @@ fn field_encryption_key_roundtrip() {
                 value.is_encryptable(),
                 "field should be decrypted back to Encryptable"
             );
-            let enc = value.get_encryptable_value();
+            let enc = value
+                .get_encryptable_value()
+                .expect("a loaded encryptable has an object");
             assert_eq!(
                 enc.get_value().as_string(),
                 Some("top_secret_value"),
@@ -721,7 +723,9 @@ fn encryption_ok_decryption_ok() {
             let dict = doc_db2.properties();
             let value = dict.get("s");
             assert!(value.is_encryptable());
-            let encryptable = value.get_encryptable_value();
+            let encryptable = value
+                .get_encryptable_value()
+                .expect("a loaded encryptable has an object");
             assert!(encryptable.get_value().as_string() == Some("test_encryption"));
             drop(encryptable);
         }

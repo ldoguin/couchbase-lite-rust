@@ -341,12 +341,13 @@ impl<'a> Value<'a> {
         unsafe { Dict::from_raw(FLValue_AsDict(self.get_ref())) }
     }
 
+    /// The `Encryptable` behind this value, or `None` if the value isn't one *that Couchbase
+    /// Lite has loaded*: a plain value, or an encryptable in a document that hasn't been saved or
+    /// loaded from the database yet (`is_encryptable` can be true there, but there is no object to
+    /// return until the document has gone through the database).
     #[cfg(feature = "enterprise")]
-    pub fn get_encryptable_value(&self) -> Encryptable {
-        unsafe {
-            let encryptable = FLDict_GetEncryptableValue(FLValue_AsDict(self.get_ref()));
-            Encryptable::reference(encryptable as *mut CBLEncryptable)
-        }
+    pub fn get_encryptable_value(&self) -> Option<Encryptable> {
+        self.as_dict().get_encryptable_value()
     }
 
     pub fn find_doc(&self) -> Option<Fleece> {
@@ -628,11 +629,16 @@ impl<'a> Dict<'a> {
         unsafe { Value::from_raw(FLDict_GetWithKey(self.get_ref(), &mut key.innards)) }
     }
 
+    /// The `Encryptable` behind this dict, or `None`: see [`Value::get_encryptable_value`].
     #[cfg(feature = "enterprise")]
-    pub fn get_encryptable_value(&self) -> Encryptable {
+    pub fn get_encryptable_value(&self) -> Option<Encryptable> {
         unsafe {
             let encryptable = FLDict_GetEncryptableValue(self.get_ref());
-            Encryptable::reference(encryptable as *mut CBLEncryptable)
+            if encryptable.is_null() {
+                None
+            } else {
+                Some(Encryptable::reference(encryptable as *mut CBLEncryptable))
+            }
         }
     }
 

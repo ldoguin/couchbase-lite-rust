@@ -37,6 +37,8 @@ extern crate enum_primitive;
 pub mod blob;
 pub mod collection;
 pub mod database;
+#[cfg(feature = "serde")]
+pub mod doc;
 pub mod document;
 #[cfg(feature = "enterprise")]
 pub mod encryptable;
@@ -80,6 +82,8 @@ pub use error::*;
 pub use fleece::*;
 pub use fleece_encoder::Encoder;
 pub use fleece_mutable::*;
+#[cfg(feature = "serde")]
+pub use doc::Doc;
 #[cfg(feature = "serde")]
 pub use fleece_serde::{from_value, to_fleece, SerdeError, SerdeResult};
 #[cfg(all(feature = "serde", feature = "enterprise"))]

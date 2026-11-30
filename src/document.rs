@@ -22,7 +22,7 @@ use crate::{
         CBLDocument_RevisionID, CBLDocument_Sequence, CBLDocument_SetJSON,
         CBLDocument_SetProperties, CBLError, kCBLConcurrencyControlFailOnConflict,
         kCBLConcurrencyControlLastWriteWins, CBLDocumentChange, CBLCollection,
-        CBLCollection_GetMutableDocument, CBLCollection_SaveDocument,
+        CBLCollection_GetDocument, CBLCollection_GetMutableDocument, CBLCollection_SaveDocument,
         CBLCollection_SaveDocumentWithConcurrencyControl,
         CBLCollection_SaveDocumentWithConflictHandler, CBLCollection_DeleteDocument,
         CBLCollection_DeleteDocumentWithConcurrencyControl, CBLCollection_PurgeDocument,
@@ -227,8 +227,27 @@ impl Collection {
         }
     }
 
+    /// Whether the document `id` exists. A deleted document doesn't.
+    ///
+    /// `get_document` can't tell: it returns a deleted document as an empty one.
+    pub fn document_exists(&self, id: &str) -> Result<bool> {
+        unsafe {
+            let mut error = CBLError::default();
+            let doc = CBLCollection_GetDocument(self.get_ref(), from_str(id).get_ref(), &mut error);
+            if doc.is_null() {
+                return if error.code == 0 {
+                    Ok(false)
+                } else {
+                    failure(error)
+                };
+            }
+            release(doc as *mut CBLDocument);
+            Ok(true)
+        }
+    }
+
     /// Saves a document to the collection.
-    pub fn save_document(&mut self, doc: &mut Document) -> Result<()> {
+    pub fn save_document(&self, doc: &mut Document) -> Result<()> {
         unsafe {
             check_bool(|error| CBLCollection_SaveDocument(self.get_ref(), doc.get_ref(), error))
         }
@@ -240,7 +259,7 @@ impl Collection {
     /// be overwritten with the revision being saved.
     /// If you need finer-grained control, call save_document_resolving instead.
     pub fn save_document_with_concurency_control(
-        &mut self,
+        &self,
         doc: &mut Document,
         concurrency: ConcurrencyControl,
     ) -> Result<()> {
@@ -260,7 +279,7 @@ impl Collection {
     /// Saves a document to the collection, allowing for custom conflict handling in the event
     /// that the document has been updated since \p doc was loaded.
     pub fn save_document_resolving(
-        &mut self,
+        &self,
         doc: &mut Document,
         conflict_handler: ConflictHandler,
     ) -> Result<Document> {
@@ -282,7 +301,7 @@ impl Collection {
     }
 
     /// Deletes a document from the collection. Deletions are replicated.
-    pub fn delete_document(&mut self, doc: &Document) -> Result<()> {
+    pub fn delete_document(&self, doc: &Document) -> Result<()> {
         unsafe {
             check_bool(|error| CBLCollection_DeleteDocument(self.get_ref(), doc.get_ref(), error))
         }
@@ -290,7 +309,7 @@ impl Collection {
 
     /// Deletes a document from the collection. Deletions are replicated.
     pub fn delete_document_with_concurency_control(
-        &mut self,
+        &self,
         doc: &Document,
         concurrency: ConcurrencyControl,
     ) -> Result<()> {
@@ -310,14 +329,14 @@ impl Collection {
     /// Purges a document. This removes all traces of the document from the collection.
     /// Purges are _not_ replicated. If the document is changed on a server, it will be re-created
     /// when pulled.
-    pub fn purge_document(&mut self, doc: &Document) -> Result<()> {
+    pub fn purge_document(&self, doc: &Document) -> Result<()> {
         unsafe {
             check_bool(|error| CBLCollection_PurgeDocument(self.get_ref(), doc.get_ref(), error))
         }
     }
 
     /// Purges a document, given only its ID.
-    pub fn purge_document_by_id(&mut self, id: &str) -> Result<()> {
+    pub fn purge_document_by_id(&self, id: &str) -> Result<()> {
         unsafe {
             check_bool(|error| {
                 CBLCollection_PurgeDocumentByID(self.get_ref(), from_str(id).get_ref(), error)
@@ -345,7 +364,7 @@ impl Collection {
     }
 
     /// Sets or clears the expiration time of a document in milliseconds since the Unix epoch (1/1/1970.).
-    pub fn set_document_expiration(&mut self, doc_id: &str, when: Option<Timestamp>) -> Result<()> {
+    pub fn set_document_expiration(&self, doc_id: &str, when: Option<Timestamp>) -> Result<()> {
         let exp: i64 = match when {
             Some(Timestamp { timestamp }) => timestamp,
             _ => 0,
@@ -443,7 +462,8 @@ impl Document {
         unsafe { CBLDocument_Sequence(self.get_ref()) }
     }
 
-    /// Returns true if a document is deleted.
+    /// Returns true if the document has no properties. A document read with `get_document` is
+    /// also empty when it was deleted: use [`Collection::document_exists`] to tell the two apart.
     pub fn is_deleted(&self) -> bool {
         self.properties().empty()
     }

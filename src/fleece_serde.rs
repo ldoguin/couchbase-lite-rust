@@ -81,6 +81,23 @@ impl From<crate::Error> for SerdeError {
     }
 }
 
+impl SerdeError {
+    /// Whether the save was refused because the document changed in the database since it was
+    /// loaded (or, for an insert, because it already exists).
+    pub fn is_conflict(&self) -> bool {
+        self.is_cbl_error(crate::CouchbaseLiteError::Conflict)
+    }
+
+    /// Whether the document doesn't exist.
+    pub fn is_not_found(&self) -> bool {
+        self.is_cbl_error(crate::CouchbaseLiteError::NotFound)
+    }
+
+    fn is_cbl_error(&self, wanted: crate::CouchbaseLiteError) -> bool {
+        matches!(self, Self::Fleece(e) if e.code == crate::ErrorCode::CouchbaseLite(wanted))
+    }
+}
+
 pub type SerdeResult<T> = std::result::Result<T, SerdeError>;
 
 //////// PUBLIC API
@@ -990,11 +1007,7 @@ impl crate::collection::Collection {
     /// Every blob reference is checked first: if one points to content that is not in the
     /// database (a [`crate::BlobRef`] from untrusted input or another database), nothing is
     /// saved and [`SerdeError::MissingBlob`] says where it is.
-    pub fn save_from<T: Serialize + ?Sized>(
-        &mut self,
-        id: &str,
-        value: &T,
-    ) -> SerdeResult<Document> {
+    pub fn save_from<T: Serialize + ?Sized>(&self, id: &str, value: &T) -> SerdeResult<Document> {
         let mut doc = Document::new_with_id(id);
         self.update_from(&mut doc, value)?;
         Ok(doc)
@@ -1003,16 +1016,25 @@ impl crate::collection::Collection {
     /// Replaces `doc`'s properties with `value` and saves it, like [`Self::save_from`].
     /// The save fails on conflict if `doc` was changed in the database since it was loaded.
     pub fn update_from<T: Serialize + ?Sized>(
-        &mut self,
+        &self,
         doc: &mut Document,
         value: &T,
     ) -> SerdeResult<()> {
         doc.set_properties_from(value)?;
+        self.save_checked(doc, crate::ConcurrencyControl::FailOnConflict)
+    }
+
+    /// Saves `doc` after checking that every blob it references is stored in the database.
+    pub(crate) fn save_checked(
+        &self,
+        doc: &mut Document,
+        concurrency: crate::ConcurrencyControl,
+    ) -> SerdeResult<()> {
         let db = self.database();
         if let Some(missing) = crate::blob::missing_blobs(&db, doc)?.into_iter().next() {
             return Err(SerdeError::MissingBlob(missing));
         }
-        self.save_document_with_concurency_control(doc, crate::ConcurrencyControl::FailOnConflict)?;
+        self.save_document_with_concurency_control(doc, concurrency)?;
         Ok(())
     }
 }
