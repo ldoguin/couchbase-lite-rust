@@ -1081,6 +1081,9 @@ impl Replicator {
     }
 
     /** Creates a replicator with the given configuration. */
+    // The context stays boxed in the signature (callers already pass a `Box`); it is moved into
+    // the replicator's own callback context.
+    #[allow(clippy::boxed_local)]
     pub fn new(
         config: ReplicatorConfiguration,
         context: Box<ReplicationConfigurationContext>,

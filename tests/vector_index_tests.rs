@@ -3,6 +3,42 @@ use self::couchbase_lite::*;
 
 pub mod utils;
 
+/// `usize::MAX` means "every pending entry": the library itself fails with "datatype mismatch"
+/// for limits around `i64::MAX` and above, so `begin_update` caps the limit.
+#[test]
+#[cfg(feature = "enterprise")]
+fn begin_update_accepts_the_largest_limit() {
+    let ext_path = std::env::var("CBLITE_VECTOR_SEARCH_PATH").unwrap_or_default();
+    if let Err(e) = enable_vector_search(&ext_path) {
+        eprintln!("SKIP: vector search extension not available: {e}");
+        return;
+    }
+
+    utils::with_db(|db| {
+        let mut coll = db.default_collection_or_error().unwrap();
+        for i in 0u32..4 {
+            let mut doc = Document::new_with_id(&format!("max_{i}"));
+            doc.mutable_properties().at("v").put_i64(i as i64);
+            coll.save_document(&mut doc).unwrap();
+        }
+        let config = VectorIndexConfiguration {
+            lazy: true,
+            ..VectorIndexConfiguration::new("v", 2, 2)
+        };
+        coll.create_vector_index("max_idx", &config).unwrap();
+
+        for limit in [usize::MAX, i64::MAX as usize, 10] {
+            let updater = coll
+                .get_index("max_idx")
+                .unwrap()
+                .begin_update(limit)
+                .unwrap_or_else(|e| panic!("begin_update({limit}): {e}"))
+                .expect("updater should be Some");
+            assert_eq!(updater.pending_count(), 4, "limit {limit}");
+        }
+    });
+}
+
 /// `IndexUpdater::values()` yields one `Value` per pending entry, and the count matches
 /// `updater.pending_count()`.
 ///

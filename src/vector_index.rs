@@ -267,8 +267,12 @@ impl Drop for IndexUpdater {
 
 impl QueryIndex {
     /// Returns an `IndexUpdater` for a lazy vector index, or `None` if the index
-    /// is already up-to-date.
+    /// is already up-to-date. `limit` is the most entries the updater will hold: pass
+    /// `usize::MAX` for all of them.
     pub fn begin_update(&self, limit: usize) -> Result<Option<IndexUpdater>> {
+        // The library fails with "datatype mismatch" for limits around `i64::MAX` and above (it
+        // can't bind them to its query), so "everything" is capped at a number no database reaches.
+        let limit = limit.min(u32::MAX as usize);
         unsafe {
             let mut err = CBLError::default();
             let ptr = CBLQueryIndex_BeginUpdate(self.get_ref(), limit, &mut err);
