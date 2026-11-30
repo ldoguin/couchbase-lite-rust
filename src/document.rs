@@ -451,7 +451,7 @@ impl Document {
     /// Returns a document's properties as a dictionary.
     /// They cannot be mutated; call `mutable_properties` if you want to make
     /// changes to the document.
-    pub fn properties(&self) -> Dict {
+    pub fn properties(&self) -> Dict<'_> {
         unsafe { Dict::wrap(CBLDocument_Properties(self.get_ref()), self) }
     }
 

@@ -27,27 +27,29 @@ fn query() {
         assert_eq!(query.column_name(0), Some("i"));
         assert_eq!(query.column_name(1), Some("s"));
 
-        // Step through the iterator manually:
+        // Step through the rows manually. A row borrows the result set: its values are only
+        // valid until the next call to `next_row` (the borrow checker enforces it).
         let mut results = query.execute().expect("execute");
-        let mut row = results.next().unwrap(); //FIXME: Do something about the (&results). requirement
-        let mut i = row.get(0);
-        let mut s = row.get(1);
+        let row = results.next_row().unwrap();
+        let i = row.get(0);
+        let s = row.get(1);
         assert_eq!(i.as_i64().unwrap(), 2);
         assert_eq!(s.as_string().unwrap(), "two");
         assert_eq!(row.as_dict().to_json(), r#"{"i":2,"s":"two"}"#);
 
-        row = results.next().unwrap();
-        i = row.get(0);
-        s = row.get(1);
+        let row = results.next_row().unwrap();
+        let i = row.get(0);
+        let s = row.get(1);
         assert_eq!(i.as_i64().unwrap(), 3);
         assert_eq!(s.as_string().unwrap(), "three");
         assert_eq!(row.as_dict().to_json(), r#"{"i":3,"s":"three"}"#);
 
-        assert!(results.next().is_none());
+        assert!(results.next_row().is_none());
 
-        // Now try a for...in loop:
+        // Now try a while-let loop:
         let mut n = 0;
-        for row in query.execute().expect("execute") {
+        let mut results = query.execute().expect("execute");
+        while let Some(row) = results.next_row() {
             match n {
                 0 => {
                     assert_eq!(row.as_array().to_json(), r#"[2,"two"]"#);
@@ -80,7 +82,7 @@ fn parameters() {
             .save_document_with_concurency_control(&mut doc, ConcurrencyControl::FailOnConflict)
             .expect("save");
 
-        let query = Query::new(
+        let mut query = Query::new(
             db,
             QueryLanguage::N1QL,
             "SELECT _.* FROM _ \
@@ -98,13 +100,15 @@ fn parameters() {
         params.at("string").put_string("allo");
         query.set_parameters(&params);
 
-        let params = query.parameters();
-        assert_eq!(params.get("bool").as_bool(), Some(true));
-        assert_eq!(params.get("f64").as_f64(), Some(3.1));
-        assert_eq!(params.get("i64").as_i64(), Some(3));
-        assert_eq!(params.get("string").as_string(), Some("allo"));
+        // `parameters()` is a view that borrows the query, so the bindings can't be replaced
+        // while it is alive.
+        let bound = query.parameters();
+        assert_eq!(bound.get("bool").as_bool(), Some(true));
+        assert_eq!(bound.get("f64").as_f64(), Some(3.1));
+        assert_eq!(bound.get("i64").as_i64(), Some(3));
+        assert_eq!(bound.get("string").as_string(), Some("allo"));
 
-        assert_eq!(query.execute().unwrap().count(), 1);
+        assert_eq!(query.execute().unwrap().map_rows(|_| ()).len(), 1);
     });
 }
 
@@ -173,12 +177,8 @@ fn full_index() {
         );
 
         // Check index creation
-        let value = default_collection(db)
-            .get_index_names()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap();
+        let names = default_collection(db).get_index_names().unwrap();
+        let value = names.iter().next().unwrap();
         let name = value.as_string().unwrap();
         assert_eq!(name, "new_index");
 
@@ -236,12 +236,8 @@ fn partial_index() {
         );
 
         // Check index creation
-        let value = default_collection(db)
-            .get_index_names()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap();
+        let names = default_collection(db).get_index_names().unwrap();
+        let value = names.iter().next().unwrap();
         let name = value.as_string().unwrap();
         assert_eq!(name, "new_index");
 
@@ -290,12 +286,8 @@ fn partial_index_with_condition_field() {
         );
 
         // Check index creation
-        let value = default_collection(db)
-            .get_index_names()
-            .unwrap()
-            .iter()
-            .next()
-            .unwrap();
+        let names = default_collection(db).get_index_names().unwrap();
+        let value = names.iter().next().unwrap();
         let name = value.as_string().unwrap();
         assert_eq!(name, "new_index");
 
@@ -381,10 +373,10 @@ fn array_index() {
         assert_eq!(index, "one_level");
 
         let mut result = query.execute().unwrap();
-        let row = result.next().unwrap();
+        let row = result.next_row().unwrap();
         assert_eq!(row.as_array().to_json(), r#"["Sam","travel"]"#);
 
-        assert!(result.next().is_none());
+        assert!(result.next_row().is_none());
 
         // Index with two levels of unnest
         let index_configuration =
@@ -412,28 +404,27 @@ fn array_index() {
 
         let mut result = query.execute().unwrap();
 
-        let row = result.next().unwrap();
+        let row = result.next_row().unwrap();
         assert_eq!(
             row.as_array().to_json(),
             r#"["Sam","primary","310-123-6789"]"#
         );
 
-        let row = result.next().unwrap();
+        let row = result.next_row().unwrap();
         assert_eq!(
             row.as_array().to_json(),
             r#"["Sam","secondary","206-123-6789"]"#
         );
 
-        assert!(result.next().is_none());
+        assert!(result.next_row().is_none());
     })
 }
 
 // set_parameters() re-binds query parameters between executions.
 //
-// Row values must be consumed within the ResultSet iterator — Row stores a raw
-// pointer to the ResultSet and has no lifetime bound, so collecting Row values
-// into a Vec produces dangling pointers once the ResultSet is dropped.
-// We therefore read each row's value inline during iteration.
+// Rows borrow the ResultSet (Row<'_>), so they can't be collected or kept after the result
+// set advances or is dropped: the borrow checker rejects it (see tests/ui). Each row's value
+// is therefore read inline.
 #[test]
 fn query_set_parameters_rebind() {
     utils::with_db(|db| {
@@ -441,7 +432,7 @@ fn query_set_parameters_rebind() {
         utils::add_doc(db, "doc-2", 2, "two");
         utils::add_doc(db, "doc-3", 3, "three");
 
-        let query = Query::new(
+        let mut query = Query::new(
             db,
             QueryLanguage::N1QL,
             "SELECT i FROM _ WHERE i = $i64 ORDER BY i",
@@ -452,11 +443,10 @@ fn query_set_parameters_rebind() {
         params.at("i64").put_i64(2);
         query.set_parameters(&params);
 
-        // Consume rows inline — do not collect into Vec<Row>.
         let mut rs = query.execute().expect("execute");
-        let row = rs.next().expect("one row");
+        let row = rs.next_row().expect("one row");
         assert_eq!(row.get(0).as_i64_or_0(), 2);
-        assert!(rs.next().is_none());
+        assert!(rs.next_row().is_none());
         drop(rs);
 
         // Re-bind and verify the new value is used.
@@ -465,8 +455,8 @@ fn query_set_parameters_rebind() {
         query.set_parameters(&params2);
 
         let mut rs2 = query.execute().expect("execute");
-        let row2 = rs2.next().expect("one row");
+        let row2 = rs2.next_row().expect("one row");
         assert_eq!(row2.get(0).as_i64_or_0(), 3);
-        assert!(rs2.next().is_none());
+        assert!(rs2.next_row().is_none());
     });
 }

@@ -76,7 +76,7 @@ fn model_called_during_query() {
         .expect("create prediction query");
 
         let mut results = query.execute().expect("execute");
-        let row = results.next().expect("expected one result row");
+        let row = results.next_row().expect("expected one result row");
         let value = row.get(0).as_i64();
         assert_eq!(value, Some(42), "expected model output 42, got {:?}", value);
     });
@@ -120,7 +120,7 @@ fn model_returning_none_gives_null() {
         .expect("create query");
 
         let mut results = query.execute().expect("execute");
-        let row = results.next().expect("expected one result row");
+        let row = results.next_row().expect("expected one result row");
         // PREDICTION() returned None → the .result field is MISSING → as_i64() is None.
         assert!(
             row.get(0).as_i64().is_none(),
@@ -173,7 +173,7 @@ fn model_receives_input_fields() {
         )
         .expect("create query");
 
-        query.execute().expect("execute").for_each(|_| {});
+        query.execute().expect("execute").map_rows(|_| ());
     });
 
     let got = *received.lock().unwrap();

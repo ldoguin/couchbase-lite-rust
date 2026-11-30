@@ -25,14 +25,11 @@
 //! * [`Encrypted<T>`] (enterprise) for properties encrypted by the replicator
 //!   (`{"@type":"encryptable", "value":…}`).
 
-use crate::{
-    Array, Dict, Document, Encoder, Fleece, FleeceReference, MutableDict, Value, ValueType,
-    fleece_mutable::CopyFlags,
-};
+use crate::{Array, Dict, Document, MutableArray, Encoder, Fleece, MutableDict, Value, ValueType};
 
 use serde::de::{
-    self, DeserializeOwned, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess,
-    VariantAccess, Visitor,
+    self, Deserialize, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
+    value::BorrowedStrDeserializer,
 };
 use serde::ser::{self, Serialize, SerializeMap, SerializeSeq};
 use std::fmt;
@@ -96,14 +93,19 @@ pub fn to_fleece<T: Serialize + ?Sized>(value: &T) -> SerdeResult<Fleece> {
 }
 
 /// Deserializes a `T` from a Fleece value, dict or array.
-pub fn from_value<T: DeserializeOwned, V: FleeceReference>(value: &V) -> SerdeResult<T> {
-    T::deserialize(ValueDeserializer(value.as_value()))
+///
+/// Strings, byte slices and map keys are borrowed from the Fleece data, not copied: `T` can have
+/// `&'a str` and `&'a [u8]` fields, and then can't outlive the data (the document, row,
+/// mutable collection...) it was read from.
+pub fn from_value<'a, T: Deserialize<'a>>(value: impl Into<Value<'a>>) -> SerdeResult<T> {
+    T::deserialize(ValueDeserializer(value.into()))
 }
 
 impl Document {
-    /// Deserializes the document's properties into a `T`.
-    pub fn properties_as<T: DeserializeOwned>(&self) -> SerdeResult<T> {
-        from_value(&self.properties())
+    /// Deserializes the document's properties into a `T`, which can borrow strings from the
+    /// document (`&'a str` fields) and then can't outlive it.
+    pub fn properties_as<'a, T: Deserialize<'a>>(&'a self) -> SerdeResult<T> {
+        from_value(self.properties())
     }
 
     /// Replaces the document's properties with `value`, which must serialize to a map
@@ -118,7 +120,7 @@ impl Document {
             )));
         }
         // Deep copy so the properties no longer depend on the encoded Fleece buffer.
-        let props = MutableDict::from_dict_(&root.as_dict(), CopyFlags::DeepCopyImmutables);
+        let props = MutableDict::from_dict(&root.as_dict());
         self.set_properties(&props);
         Ok(())
     }
@@ -131,9 +133,53 @@ impl Document {
     }
 }
 
+//////// CONVERSIONS INTO A VALUE (for `from_value`)
+
+impl<'a> From<Dict<'a>> for Value<'a> {
+    fn from(dict: Dict<'a>) -> Self {
+        dict.as_value()
+    }
+}
+
+impl<'a> From<Array<'a>> for Value<'a> {
+    fn from(array: Array<'a>) -> Self {
+        array.as_value()
+    }
+}
+
+impl<'a, 'b> From<&'b Value<'a>> for Value<'a> {
+    fn from(value: &'b Value<'a>) -> Self {
+        *value
+    }
+}
+
+impl<'a, 'b> From<&'b Dict<'a>> for Value<'a> {
+    fn from(dict: &'b Dict<'a>) -> Self {
+        dict.as_value()
+    }
+}
+
+impl<'a, 'b> From<&'b Array<'a>> for Value<'a> {
+    fn from(array: &'b Array<'a>) -> Self {
+        array.as_value()
+    }
+}
+
+impl<'a> From<&'a MutableDict> for Value<'a> {
+    fn from(dict: &'a MutableDict) -> Self {
+        dict.as_dict().as_value()
+    }
+}
+
+impl<'a> From<&'a MutableArray> for Value<'a> {
+    fn from(array: &'a MutableArray) -> Self {
+        array.as_array().as_value()
+    }
+}
+
 //////// SERIALIZE FLEECE VALUES
 
-impl Serialize for Value {
+impl Serialize for Value<'_> {
     fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.get_type() {
             ValueType::Undefined | ValueType::Null => serializer.serialize_unit(),
@@ -155,7 +201,7 @@ impl Serialize for Value {
     }
 }
 
-impl Serialize for Array {
+impl Serialize for Array<'_> {
     fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.count() as usize))?;
         for item in self.iter() {
@@ -165,7 +211,7 @@ impl Serialize for Array {
     }
 }
 
-impl Serialize for Dict {
+impl Serialize for Dict<'_> {
     fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.count() as usize))?;
         for (key, value) in self.iter() {
@@ -549,11 +595,11 @@ impl ser::Serializer for MapKeySerializer {
 
 //////// DESERIALIZER (Fleece -> Rust)
 
-/// Deserializes from a borrowed Fleece value. Strings and bytes are copied out, so this
-/// supports `DeserializeOwned` types (borrowing from Fleece is not supported).
-struct ValueDeserializer(Value);
+/// Deserializes from a Fleece value. Strings, bytes and keys are borrowed from the Fleece data
+/// (lifetime `'de`), so `T` can borrow from it too.
+struct ValueDeserializer<'de>(Value<'de>);
 
-impl ValueDeserializer {
+impl ValueDeserializer<'_> {
     fn type_error(&self, expected: &str) -> SerdeError {
         SerdeError::Message(format!(
             "invalid type: expected {expected}, found Fleece {:?}",
@@ -562,7 +608,7 @@ impl ValueDeserializer {
     }
 }
 
-impl<'de> de::Deserializer<'de> for ValueDeserializer {
+impl<'de> de::Deserializer<'de> for ValueDeserializer<'de> {
     type Error = SerdeError;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> SerdeResult<V::Value> {
@@ -579,8 +625,8 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
                     visitor.visit_i64(v.as_i64_or_0())
                 }
             }
-            ValueType::String => visitor.visit_str(v.as_string().unwrap_or_default()),
-            ValueType::Data => visitor.visit_bytes(v.as_data().unwrap_or_default()),
+            ValueType::String => visitor.visit_borrowed_str(v.as_string().unwrap_or_default()),
+            ValueType::Data => visitor.visit_borrowed_bytes(v.as_data().unwrap_or_default()),
             ValueType::Array => visitor.visit_seq(ArrayAccess {
                 iter: v.as_array().iter(),
             }),
@@ -614,13 +660,9 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
     ) -> SerdeResult<V::Value> {
         match self.0.get_type() {
             // Unit variant: "Variant"
-            ValueType::String => visitor.visit_enum(
-                self.0
-                    .as_string()
-                    .unwrap_or_default()
-                    .to_owned()
-                    .into_deserializer(),
-            ),
+            ValueType::String => visitor.visit_enum(BorrowedStrDeserializer::<SerdeError>::new(
+                self.0.as_string().unwrap_or_default(),
+            )),
             // Other variants: {"Variant": content}
             ValueType::Dict => {
                 let dict = self.0.as_dict();
@@ -629,7 +671,7 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
                         "an enum must be a string or a dict with exactly one key".into(),
                     ));
                 }
-                let (variant, content) = dict.iter().next().expect("one entry");
+                let (variant, content) = dict.iter().next_ref().expect("one entry");
                 visitor.visit_enum(EnumDeserializer { variant, content })
             }
             _ => Err(self.type_error("enum (string or single-key dict)")),
@@ -638,7 +680,7 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
 
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> SerdeResult<V::Value> {
         match self.0.get_type() {
-            ValueType::Data => visitor.visit_bytes(self.0.as_data().unwrap_or_default()),
+            ValueType::Data => visitor.visit_borrowed_bytes(self.0.as_data().unwrap_or_default()),
             _ => self.deserialize_any(visitor),
         }
     }
@@ -657,11 +699,11 @@ impl<'de> de::Deserializer<'de> for ValueDeserializer {
     }
 }
 
-struct ArrayAccess {
-    iter: crate::ArrayIterator,
+struct ArrayAccess<'de> {
+    iter: crate::ArrayIterator<'de>,
 }
 
-impl<'de> SeqAccess<'de> for ArrayAccess {
+impl<'de> SeqAccess<'de> for ArrayAccess<'de> {
     type Error = SerdeError;
 
     fn next_element_seed<T: DeserializeSeed<'de>>(
@@ -679,16 +721,16 @@ impl<'de> SeqAccess<'de> for ArrayAccess {
     }
 }
 
-struct DictAccess {
-    iter: crate::DictIterator,
-    pending: Option<Value>,
+struct DictAccess<'de> {
+    iter: crate::DictIterator<'de>,
+    pending: Option<Value<'de>>,
 }
 
-impl<'de> MapAccess<'de> for DictAccess {
+impl<'de> MapAccess<'de> for DictAccess<'de> {
     type Error = SerdeError;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> SerdeResult<Option<K::Value>> {
-        match self.iter.next() {
+        match self.iter.next_ref() {
             Some((key, value)) => {
                 self.pending = Some(value);
                 seed.deserialize(MapKeyDeserializer(key)).map(Some)
@@ -708,7 +750,7 @@ impl<'de> MapAccess<'de> for DictAccess {
 
 /// Dict keys are always strings; integer and bool keys were stringified by the serializer,
 /// so parse them back when the target type asks for one.
-struct MapKeyDeserializer(String);
+struct MapKeyDeserializer<'de>(&'de str);
 
 macro_rules! parse_key {
     ($($method:ident => $visit:ident : $ty:ty),* $(,)?) => {
@@ -727,11 +769,11 @@ macro_rules! parse_key {
     };
 }
 
-impl<'de> de::Deserializer<'de> for MapKeyDeserializer {
+impl<'de> de::Deserializer<'de> for MapKeyDeserializer<'de> {
     type Error = SerdeError;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> SerdeResult<V::Value> {
-        visitor.visit_string(self.0)
+        visitor.visit_borrowed_str(self.0)
     }
 
     parse_key! {
@@ -760,8 +802,7 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer {
         _variants: &'static [&'static str],
         visitor: V,
     ) -> SerdeResult<V::Value> {
-        let de: de::value::StringDeserializer<SerdeError> = self.0.into_deserializer();
-        visitor.visit_enum(de)
+        visitor.visit_enum(BorrowedStrDeserializer::<SerdeError>::new(self.0))
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> SerdeResult<V::Value> {
@@ -774,29 +815,27 @@ impl<'de> de::Deserializer<'de> for MapKeyDeserializer {
     }
 }
 
-struct EnumDeserializer {
-    variant: String,
-    content: Value,
+struct EnumDeserializer<'de> {
+    variant: &'de str,
+    content: Value<'de>,
 }
 
-impl<'de> EnumAccess<'de> for EnumDeserializer {
+impl<'de> EnumAccess<'de> for EnumDeserializer<'de> {
     type Error = SerdeError;
-    type Variant = VariantDeserializer;
+    type Variant = VariantDeserializer<'de>;
 
     fn variant_seed<V: DeserializeSeed<'de>>(
         self,
         seed: V,
     ) -> SerdeResult<(V::Value, Self::Variant)> {
-        let variant_de: de::value::StringDeserializer<SerdeError> =
-            self.variant.into_deserializer();
-        let variant = seed.deserialize(variant_de)?;
+        let variant = seed.deserialize(BorrowedStrDeserializer::<SerdeError>::new(self.variant))?;
         Ok((variant, VariantDeserializer(self.content)))
     }
 }
 
-struct VariantDeserializer(Value);
+struct VariantDeserializer<'de>(Value<'de>);
 
-impl<'de> VariantAccess<'de> for VariantDeserializer {
+impl<'de> VariantAccess<'de> for VariantDeserializer<'de> {
     type Error = SerdeError;
 
     fn unit_variant(self) -> SerdeResult<()> {

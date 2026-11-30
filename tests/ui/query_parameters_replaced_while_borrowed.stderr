@@ -1,0 +1,9 @@
+error[E0502]: cannot borrow `query` as mutable because it is also borrowed as immutable
+ --> tests/ui/query_parameters_replaced_while_borrowed.rs:6:5
+  |
+5 |     let current = query.parameters();
+  |                   ----- immutable borrow occurs here
+6 |     query.set_parameters(params);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+7 |     let _ = current.get("x");
+  |             ------- immutable borrow later used here

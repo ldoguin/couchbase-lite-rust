@@ -143,12 +143,12 @@ impl Encryptable {
     }
 
     /// Returns the value to be encrypted by the push replicator.
-    pub fn get_value(&self) -> Value {
+    pub fn get_value(&self) -> Value<'_> {
         unsafe { Value::wrap(CBLEncryptable_Value(self.get_ref()), self) }
     }
 
     /// Returns the dictionary format of the Encryptable object.
-    pub fn get_properties(&self) -> Dict {
+    pub fn get_properties(&self) -> Dict<'_> {
         unsafe { Dict::wrap(CBLEncryptable_Properties(self.get_ref()), self) }
     }
 }

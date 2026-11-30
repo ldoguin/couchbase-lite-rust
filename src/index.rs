@@ -8,7 +8,7 @@ use crate::{
     },
     error::{Error, Result, failure},
     slice::{from_str, from_c_str, Slice},
-    QueryLanguage, Array,
+    QueryLanguage, MutableArray,
     collection::Collection,
     check_error, release, retain, CouchbaseLiteError,
 };
@@ -270,7 +270,7 @@ impl Database {
 
     /// Returns the names of the indexes on the default collection.
     #[deprecated(note = "please use `get_index_names` on default collection instead")]
-    pub fn get_index_names(&self) -> Result<Array> {
+    pub fn get_index_names(&self) -> Result<MutableArray> {
         self.default_collection()?
             .ok_or_else(|| Error::cbl_error(CouchbaseLiteError::NotFound))?
             .get_index_names()
@@ -355,11 +355,12 @@ impl Collection {
         failure(err)
     }
 
-    /// Returns the names of the indexes in the collection, as a Fleece array of strings.
-    pub fn get_index_names(&self) -> Result<Array> {
+    /// Returns the names of the indexes in the collection, as an array of strings.
+    /// The array is owned by the caller (the C API returns a new reference).
+    pub fn get_index_names(&self) -> Result<MutableArray> {
         let mut err = CBLError::default();
         let arr = unsafe { CBLCollection_GetIndexNames(self.get_ref(), &mut err) };
-        check_error(&err).map(|()| Array::wrap(arr))
+        check_error(&err).map(|()| unsafe { MutableArray::take_ownership(arr) })
     }
 
     /// Returns the names of the indexes in the collection, as a Fleece array of strings.

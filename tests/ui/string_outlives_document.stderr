@@ -1,0 +1,11 @@
+error[E0597]: `doc` does not live long enough
+ --> tests/ui/string_outlives_document.rs:7:9
+  |
+5 |     let s: &str = {
+  |         - borrow later stored here
+6 |         let doc = Document::new_with_id("a");
+  |             --- binding `doc` declared here
+7 |         doc.properties().get("name").as_string().unwrap_or_default()
+  |         ^^^ borrowed value does not live long enough
+8 |     };
+  |     - `doc` dropped here while still borrowed

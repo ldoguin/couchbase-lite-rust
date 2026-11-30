@@ -1,0 +1,9 @@
+error[E0502]: cannot borrow `dict` as mutable because it is also borrowed as immutable
+ --> tests/ui/value_used_after_mutation.rs:8:5
+  |
+7 |     let a = dict.get("a");
+  |             ---- immutable borrow occurs here
+8 |     dict.at("a").put_i64(2);
+  |     ^^^^^^^^^^^^ mutable borrow occurs here
+9 |     let _ = a.as_i64();
+  |             - immutable borrow later used here

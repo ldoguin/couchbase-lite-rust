@@ -73,16 +73,29 @@ impl MutableArray {
         }
     }
 
-    pub fn from_array(array: &Array) -> Self {
-        Self::from_array_(array, CopyFlags::Default)
+    /// A mutable copy of rray, independent of it: it stays valid after the source (a document,
+    /// a result row...) is gone. Nested immutable values are copied too.
+    pub fn from_array(array: &Array<'_>) -> Self {
+        unsafe { Self::from_array_(array, CopyFlags::DeepCopyImmutables) }
     }
 
-    pub fn from_array_(array: &Array, flags: CopyFlags) -> Self {
+    /// A mutable copy of rray, with the given copy flags.
+    ///
+    /// # Safety
+    /// Unless lags copies immutable values (CopyImmutables or DeepCopyImmutables), the copy
+    /// refers to the source's immutable values without keeping them alive: the source must
+    /// outlive the copy, and not be modified or freed while the copy is in use.
+    pub unsafe fn from_array_(array: &Array<'_>, flags: CopyFlags) -> Self {
         unsafe {
             Self {
                 cbl_ref: FLArray_MutableCopy(array.get_ref(), flags as u32),
             }
         }
+    }
+
+    /// Takes ownership of an array the caller already owns (a +1 reference from the C API).
+    pub(crate) unsafe fn take_ownership(array: FLMutableArray) -> Self {
+        Self { cbl_ref: array }
     }
 
     pub(crate) unsafe fn adopt(array: FLMutableArray) -> Self {
@@ -141,8 +154,9 @@ impl MutableArray {
 
 // "Inherited" API:
 impl MutableArray {
-    pub fn as_array(&self) -> Array {
-        Array::wrap(self.get_ref())
+    /// A view of the array, borrowing it: it can't be modified while the view is alive.
+    pub fn as_array(&self) -> Array<'_> {
+        Array::wrap(self.get_ref(), self)
     }
     pub fn count(&self) -> u32 {
         self.as_array().count()
@@ -150,10 +164,10 @@ impl MutableArray {
     pub fn empty(&self) -> bool {
         self.as_array().empty()
     }
-    pub fn get(&self, index: u32) -> Value {
+    pub fn get(&self, index: u32) -> Value<'_> {
         self.as_array().get(index)
     }
-    pub fn iter(&self) -> ArrayIterator {
+    pub fn iter(&self) -> ArrayIterator<'_> {
         self.as_array().iter()
     }
 }
@@ -219,16 +233,16 @@ impl fmt::Display for MutableArray {
     }
 }
 
-impl IntoIterator for MutableArray {
-    type Item = Value;
-    type IntoIter = ArrayIterator;
+impl<'a> IntoIterator for &'a MutableArray {
+    type Item = Value<'a>;
+    type IntoIter = ArrayIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
 // Mutable API additions for Array:
-impl Array {
+impl Array<'_> {
     pub fn as_mutable(self) -> Option<MutableArray> {
         unsafe {
             let md = FLArray_AsMutable(self.get_ref());
@@ -267,11 +281,19 @@ impl MutableDict {
         }
     }
 
-    pub fn from_dict(dict: &Dict) -> Self {
-        Self::from_dict_(dict, CopyFlags::Default)
+    /// A mutable copy of dict, independent of it: it stays valid after the source (a document,
+    /// a result row...) is gone. Nested immutable values are copied too.
+    pub fn from_dict(dict: &Dict<'_>) -> Self {
+        unsafe { Self::from_dict_(dict, CopyFlags::DeepCopyImmutables) }
     }
 
-    pub fn from_dict_(dict: &Dict, flags: CopyFlags) -> Self {
+    /// A mutable copy of dict, with the given copy flags.
+    ///
+    /// # Safety
+    /// Unless lags copies immutable values (CopyImmutables or DeepCopyImmutables), the copy
+    /// refers to the source's immutable values without keeping them alive: the source must
+    /// outlive the copy, and not be modified or freed while the copy is in use.
+    pub unsafe fn from_dict_(dict: &Dict<'_>, flags: CopyFlags) -> Self {
         unsafe {
             Self {
                 cbl_ref: FLDict_MutableCopy(dict.get_ref(), flags as u32),
@@ -338,7 +360,8 @@ impl MutableDict {
 
 // "Inherited" API:
 impl MutableDict {
-    pub fn as_dict(&self) -> Dict {
+    /// A view of the dict, borrowing it: it can't be modified while the view is alive.
+    pub fn as_dict(&self) -> Dict<'_> {
         Dict::wrap(self.get_ref(), self)
     }
     pub fn count(&self) -> u32 {
@@ -347,13 +370,13 @@ impl MutableDict {
     pub fn empty(&self) -> bool {
         self.as_dict().empty()
     }
-    pub fn get(&self, key: &str) -> Value {
+    pub fn get(&self, key: &str) -> Value<'_> {
         self.as_dict().get(key)
     }
-    pub fn get_key(&self, key: &mut DictKey) -> Value {
+    pub fn get_key(&self, key: &mut DictKey) -> Value<'_> {
         self.as_dict().get_key(key)
     }
-    pub fn iter(&self) -> DictIterator {
+    pub fn iter(&self) -> DictIterator<'_> {
         self.as_dict().iter()
     }
 }
@@ -419,16 +442,16 @@ impl fmt::Display for MutableDict {
     }
 }
 
-impl IntoIterator for MutableDict {
-    type Item = (String, Value);
-    type IntoIter = DictIterator;
+impl<'a> IntoIterator for &'a MutableDict {
+    type Item = (String, Value<'a>);
+    type IntoIter = DictIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
 // Mutable API for Dict:
-impl Dict {
+impl Dict<'_> {
     pub fn as_mutable(self) -> Option<MutableDict> {
         unsafe {
             let md = FLDict_AsMutable(self.get_ref());

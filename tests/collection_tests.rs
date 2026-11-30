@@ -468,7 +468,7 @@ fn queries() {
             let mut query_result = query.execute().expect("execute");
 
             let mut results = vec![];
-            while let Some(row) = query_result.next() {
+            while let Some(row) = query_result.next_row() {
                 results.push(row.get(0).as_string().unwrap_or("").to_string());
             }
             results

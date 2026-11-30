@@ -1,0 +1,25 @@
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/index_names_temporary.rs:5:16
+   |
+ 5 |       let name = collection
+   |  ________________^
+ 6 | |         .get_index_names()
+ 7 | |         .unwrap()
+   | |_________________^ creates a temporary value which is freed while still in use
+...
+10 |           .unwrap();
+   |                    - temporary value is freed at the end of this statement
+11 |       let _ = name.as_string();
+   |               ---- borrow later used here
+   |
+help: consider consuming the `MutableArray` when turning it into an `Iterator`
+   |
+ 8 |         .into_iter()
+   |          +++++
+help: consider using a `let` binding to create a longer lived value
+   |
+ 5 ~     let binding = collection
+ 6 +         .get_index_names()
+ 7 +         .unwrap();
+ 8 ~     let name = binding
+   |

@@ -1,0 +1,7 @@
+error[E0499]: cannot borrow `results` as mutable more than once at a time
+ --> tests/ui/rows_cannot_be_collected.rs:6:27
+  |
+6 |     while let Some(row) = results.next_row() {
+  |                           ^^^^^^^ `results` was mutably borrowed here in the previous iteration of the loop
+7 |         rows.push(row);
+  |         ---- first borrow used here, in later iteration of loop

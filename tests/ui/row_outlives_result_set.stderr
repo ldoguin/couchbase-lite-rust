@@ -1,0 +1,11 @@
+error[E0597]: `results` does not live long enough
+ --> tests/ui/row_outlives_result_set.rs:7:9
+  |
+5 |     let value = {
+  |         ----- borrow later stored here
+6 |         let mut results = query.execute().unwrap();
+  |             ----------- binding `results` declared here
+7 |         results.next_row().unwrap().get(0)
+  |         ^^^^^^^ borrowed value does not live long enough
+8 |     };
+  |     - `results` dropped here while still borrowed

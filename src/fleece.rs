@@ -43,6 +43,7 @@ use crate::{
 use enum_primitive::FromPrimitive;
 use std::collections::HashSet;
 use std::fmt;
+use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr;
 use std::str;
@@ -95,7 +96,8 @@ impl Fleece {
         }
     }
 
-    pub fn root(&self) -> Value {
+    /// The root value. It borrows this document: it can't outlive it.
+    pub fn root(&self) -> Value<'_> {
         unsafe { Value::wrap(FLDoc_GetRoot(self.get_ref()), self) }
     }
 
@@ -103,11 +105,11 @@ impl Fleece {
         todo!("To be implemented when needed")
     }
 
-    pub fn as_array(&self) -> Array {
+    pub fn as_array(&self) -> Array<'_> {
         self.root().as_array()
     }
 
-    pub fn as_dict(&self) -> Dict {
+    pub fn as_dict(&self) -> Dict<'_> {
         self.root().as_dict()
     }
 
@@ -162,10 +164,9 @@ pub trait FleeceReference:
 {
     fn _fleece_ref(&self) -> FLValue; // not for public consumption
 
-    fn as_value(&self) -> Value {
-        Value {
-            cbl_ref: self._fleece_ref(),
-        }
+    /// This value as a Value, borrowing from self.
+    fn as_value(&self) -> Value<'_> {
+        Value::wrap(self._fleece_ref(), self)
     }
 
     fn to_json(&self) -> String {
@@ -183,26 +184,48 @@ pub trait FleeceReference:
     }
 }
 
-/** A Fleece value. It could be any type, including Undefined (empty). */
+/** A Fleece value. It could be any type, including Undefined (empty).
+
+The lifetime `'a` is the lifetime of the data the value points into (a document, a result
+row, a mutable collection...): a `Value` can't outlive it, nor be used while it is mutated. */
 #[derive(Clone, Copy)]
-pub struct Value {
+pub struct Value<'a> {
     pub(crate) cbl_ref: FLValue,
+    owner: PhantomData<&'a ()>,
 }
 
-impl CblRef for Value {
+impl CblRef for Value<'_> {
     type Output = FLValue;
     fn get_ref(&self) -> Self::Output {
         self.cbl_ref
     }
 }
 
-impl Value {
+impl Value<'static> {
     pub const UNDEFINED: Self = Self {
         cbl_ref: ptr::null(),
+        owner: PhantomData,
     };
+}
 
-    pub(crate) const fn wrap<T>(value: FLValue, _owner: &T) -> Self {
-        Self { cbl_ref: value }
+impl<'a> Value<'a> {
+    /// A value that lives as long as `_owner` is borrowed.
+    pub(crate) const fn wrap<T: ?Sized>(value: FLValue, _owner: &'a T) -> Self {
+        Self {
+            cbl_ref: value,
+            owner: PhantomData,
+        }
+    }
+
+    /// A value whose lifetime is chosen by the caller.
+    ///
+    /// # Safety
+    /// alue must stay valid, unmodified, for the whole of 'a.
+    pub(crate) const unsafe fn from_raw(value: FLValue) -> Self {
+        Self {
+            cbl_ref: value,
+            owner: PhantomData,
+        }
     }
 
     pub fn get_type(&self) -> ValueType {
@@ -300,28 +323,22 @@ impl Value {
         }
     }
 
-    pub fn as_string(&self) -> Option<&str> {
+    /// The string, borrowed from the data the value points into (not from this Value).
+    pub fn as_string(&self) -> Option<&'a str> {
         unsafe { FLValue_AsString(self.get_ref()).as_str() }
     }
 
-    pub fn as_data(&self) -> Option<&[u8]> {
+    /// The binary data, borrowed from the data the value points into.
+    pub fn as_data(&self) -> Option<&'a [u8]> {
         unsafe { FLValue_AsData(self.get_ref()).as_byte_array() }
     }
 
-    pub fn as_array(&self) -> Array {
-        unsafe {
-            Array {
-                cbl_ref: FLValue_AsArray(self.get_ref()),
-            }
-        }
+    pub fn as_array(&self) -> Array<'a> {
+        unsafe { Array::from_raw(FLValue_AsArray(self.get_ref())) }
     }
 
-    pub fn as_dict(&self) -> Dict {
-        unsafe {
-            Dict {
-                cbl_ref: FLValue_AsDict(self.get_ref()),
-            }
-        }
+    pub fn as_dict(&self) -> Dict<'a> {
+        unsafe { Dict::from_raw(FLValue_AsDict(self.get_ref())) }
     }
 
     #[cfg(feature = "enterprise")]
@@ -341,34 +358,34 @@ impl Value {
     }
 }
 
-impl FleeceReference for Value {
+impl FleeceReference for Value<'_> {
     fn _fleece_ref(&self) -> FLValue {
         self.get_ref()
     }
 }
 
-impl Default for Value {
+impl Default for Value<'_> {
     fn default() -> Self {
-        Self::UNDEFINED
+        Value::UNDEFINED
     }
 }
 
-impl PartialEq for Value {
+impl PartialEq for Value<'_> {
     fn eq(&self, other: &Self) -> bool {
         unsafe { FLValue_IsEqual(self.get_ref(), other.get_ref()) }
     }
 }
 
-impl Eq for Value {}
+impl Eq for Value<'_> {}
 
-impl std::ops::Not for Value {
+impl std::ops::Not for Value<'_> {
     type Output = bool;
     fn not(self) -> bool {
         self.get_ref().is_null()
     }
 }
 
-impl fmt::Debug for Value {
+impl fmt::Debug for Value<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Value")
             .field("type", &self.get_type())
@@ -376,7 +393,7 @@ impl fmt::Debug for Value {
     }
 }
 
-impl fmt::Display for Value {
+impl fmt::Display for Value<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_json())
     }
@@ -386,20 +403,38 @@ impl fmt::Display for Value {
 
 /** A Fleece array value. */
 #[derive(Clone, Copy)]
-pub struct Array {
+pub struct Array<'a> {
     pub(crate) cbl_ref: FLArray,
+    owner: PhantomData<&'a ()>,
 }
 
-impl CblRef for Array {
+impl CblRef for Array<'_> {
     type Output = FLArray;
     fn get_ref(&self) -> Self::Output {
         self.cbl_ref
     }
 }
 
-impl Array {
-    pub(crate) const fn wrap(array: FLArray) -> Self {
-        Self { cbl_ref: array }
+impl<'a> Array<'a> {
+    /// An array that lives as long as `_owner` is borrowed.
+    pub(crate) const fn wrap<T: ?Sized>(array: FLArray, _owner: &'a T) -> Self {
+        Self {
+            cbl_ref: array,
+            owner: PhantomData,
+        }
+    }
+
+    /// # Safety
+    /// rray must stay valid, unmodified, for the whole of 'a.
+    pub(crate) const unsafe fn from_raw(array: FLArray) -> Self {
+        Self {
+            cbl_ref: array,
+            owner: PhantomData,
+        }
+    }
+
+    pub fn as_value(&self) -> Value<'a> {
+        unsafe { Value::from_raw(self.get_ref().cast::<_FLValue>()) }
     }
 
     pub fn count(&self) -> u32 {
@@ -409,56 +444,54 @@ impl Array {
         unsafe { FLArray_IsEmpty(self.get_ref()) }
     }
 
-    pub fn get(&self, index: u32) -> Value {
-        unsafe {
-            Value {
-                cbl_ref: FLArray_Get(self.get_ref(), index),
-            }
-        }
+    pub fn get(&self, index: u32) -> Value<'a> {
+        unsafe { Value::from_raw(FLArray_Get(self.get_ref(), index)) }
     }
 
-    pub fn iter(&self) -> ArrayIterator {
+    pub fn iter(&self) -> ArrayIterator<'a> {
         unsafe {
             let mut i = MaybeUninit::<FLArrayIterator>::uninit();
             FLArrayIterator_Begin(self.get_ref(), i.as_mut_ptr());
             ArrayIterator {
                 innards: i.assume_init(),
                 len: self.count() as usize,
+                owner: PhantomData,
             }
         }
     }
 }
 
-impl FleeceReference for Array {
+impl FleeceReference for Array<'_> {
     fn _fleece_ref(&self) -> FLValue {
         self.get_ref().cast::<_FLValue>()
     }
 }
 
-impl Default for Array {
+impl Default for Array<'_> {
     fn default() -> Self {
         Self {
             cbl_ref: ptr::null(),
+            owner: PhantomData,
         }
     }
 }
 
-impl PartialEq for Array {
+impl PartialEq for Array<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.as_value() == other.as_value()
     }
 }
 
-impl Eq for Array {}
+impl Eq for Array<'_> {}
 
-impl std::ops::Not for Array {
+impl std::ops::Not for Array<'_> {
     type Output = bool;
     fn not(self) -> bool {
         self.get_ref().is_null()
     }
 }
 
-impl fmt::Debug for Array {
+impl fmt::Debug for Array<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Array")
             .field("count", &self.count())
@@ -466,15 +499,15 @@ impl fmt::Debug for Array {
     }
 }
 
-impl fmt::Display for Array {
+impl fmt::Display for Array<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.as_value().to_json())
     }
 }
 
-impl IntoIterator for Array {
-    type Item = Value;
-    type IntoIter = ArrayIterator;
+impl<'a> IntoIterator for Array<'a> {
+    type Item = Value<'a>;
+    type IntoIter = ArrayIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -488,28 +521,24 @@ impl IntoIterator for Array {
 
 //////// ARRAY ITERATOR
 
-pub struct ArrayIterator {
+pub struct ArrayIterator<'a> {
     innards: FLArrayIterator,
     len: usize,
+    owner: PhantomData<&'a ()>,
 }
 
-impl ArrayIterator {
+impl<'a> ArrayIterator<'a> {
     pub fn count(&self) -> u32 {
         unsafe { FLArrayIterator_GetCount(&self.innards) }
     }
 
-    pub fn get(&self, index: usize) -> Value {
-        unsafe {
-            Value::wrap(
-                FLArrayIterator_GetValueAt(&self.innards, index as u32),
-                self,
-            )
-        }
+    pub fn get(&self, index: usize) -> Value<'a> {
+        unsafe { Value::from_raw(FLArrayIterator_GetValueAt(&self.innards, index as u32)) }
     }
 }
 
-impl Iterator for ArrayIterator {
-    type Item = Value;
+impl<'a> Iterator for ArrayIterator<'a> {
+    type Item = Value<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
         unsafe {
@@ -518,21 +547,21 @@ impl Iterator for ArrayIterator {
                 return None;
             }
             FLArrayIterator_Next(&mut self.innards);
-            Some(Value { cbl_ref: val })
+            Some(Value::from_raw(val))
         }
     }
 }
 
-impl std::iter::FusedIterator for ArrayIterator {}
+impl std::iter::FusedIterator for ArrayIterator<'_> {}
 
-impl ExactSizeIterator for ArrayIterator {
+impl ExactSizeIterator for ArrayIterator<'_> {
     fn len(&self) -> usize {
         self.len
     }
 }
 
-impl std::iter::FromIterator<Value> for MutableArray {
-    fn from_iter<I: IntoIterator<Item = Value>>(iter: I) -> Self {
+impl<'a> std::iter::FromIterator<Value<'a>> for MutableArray {
+    fn from_iter<I: IntoIterator<Item = Value<'a>>>(iter: I) -> Self {
         let mut c = Self::new();
         for v in iter {
             c.append().put_value(&v);
@@ -545,30 +574,38 @@ impl std::iter::FromIterator<Value> for MutableArray {
 
 /** A Fleece dictionary (object) value. */
 #[derive(Clone, Copy)]
-pub struct Dict {
+pub struct Dict<'a> {
     pub(crate) cbl_ref: FLDict,
+    owner: PhantomData<&'a ()>,
 }
 
-impl CblRef for Dict {
+impl CblRef for Dict<'_> {
     type Output = FLDict;
     fn get_ref(&self) -> Self::Output {
         self.cbl_ref
     }
 }
 
-impl Dict {
-    pub(crate) const fn new(dict: FLDict) -> Self {
-        Self { cbl_ref: dict }
-    }
-
-    pub(crate) const fn wrap<T>(dict: FLDict, _owner: &T) -> Self {
-        Self { cbl_ref: dict }
-    }
-
-    pub fn as_value(&self) -> Value {
-        Value {
-            cbl_ref: self.get_ref().cast::<_FLValue>(),
+impl<'a> Dict<'a> {
+    /// A dict that lives as long as `_owner` is borrowed.
+    pub(crate) const fn wrap<T: ?Sized>(dict: FLDict, _owner: &'a T) -> Self {
+        Self {
+            cbl_ref: dict,
+            owner: PhantomData,
         }
+    }
+
+    /// # Safety
+    /// dict must stay valid, unmodified, for the whole of 'a.
+    pub(crate) const unsafe fn from_raw(dict: FLDict) -> Self {
+        Self {
+            cbl_ref: dict,
+            owner: PhantomData,
+        }
+    }
+
+    pub fn as_value(&self) -> Value<'a> {
+        unsafe { Value::from_raw(self.get_ref().cast::<_FLValue>()) }
     }
 
     pub fn count(&self) -> u32 {
@@ -583,20 +620,12 @@ impl Dict {
         unsafe { FLDict_IsEncryptableValue(self.get_ref()) }
     }
 
-    pub fn get(&self, key: &str) -> Value {
-        unsafe {
-            Value {
-                cbl_ref: FLDict_Get(self.get_ref(), from_str(key).get_ref()),
-            }
-        }
+    pub fn get(&self, key: &str) -> Value<'a> {
+        unsafe { Value::from_raw(FLDict_Get(self.get_ref(), from_str(key).get_ref())) }
     }
 
-    pub fn get_key(&self, key: &mut DictKey) -> Value {
-        unsafe {
-            Value {
-                cbl_ref: FLDict_GetWithKey(self.get_ref(), &mut key.innards),
-            }
-        }
+    pub fn get_key(&self, key: &mut DictKey) -> Value<'a> {
+        unsafe { Value::from_raw(FLDict_GetWithKey(self.get_ref(), &mut key.innards)) }
     }
 
     #[cfg(feature = "enterprise")]
@@ -607,13 +636,14 @@ impl Dict {
         }
     }
 
-    pub fn iter(&self) -> DictIterator {
+    pub fn iter(&self) -> DictIterator<'a> {
         unsafe {
             let mut i = MaybeUninit::<FLDictIterator>::uninit();
             FLDictIterator_Begin(self.get_ref(), i.as_mut_ptr());
             DictIterator {
                 innards: i.assume_init(),
                 len: self.count() as usize,
+                owner: PhantomData,
             }
         }
     }
@@ -625,36 +655,37 @@ impl Dict {
     }
 }
 
-impl FleeceReference for Dict {
+impl FleeceReference for Dict<'_> {
     fn _fleece_ref(&self) -> FLValue {
         self.get_ref().cast::<_FLValue>()
     }
 }
 
-impl Default for Dict {
+impl Default for Dict<'_> {
     fn default() -> Self {
         Self {
             cbl_ref: ptr::null(),
+            owner: PhantomData,
         }
     }
 }
 
-impl PartialEq for Dict {
+impl PartialEq for Dict<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.as_value() == other.as_value()
     }
 }
 
-impl Eq for Dict {}
+impl Eq for Dict<'_> {}
 
-impl std::ops::Not for Dict {
+impl std::ops::Not for Dict<'_> {
     type Output = bool;
     fn not(self) -> bool {
         self.get_ref().is_null()
     }
 }
 
-impl fmt::Debug for Dict {
+impl fmt::Debug for Dict<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Dict")
             .field("count", &self.count())
@@ -662,15 +693,15 @@ impl fmt::Debug for Dict {
     }
 }
 
-impl fmt::Display for Dict {
+impl fmt::Display for Dict<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.as_value().to_json())
     }
 }
 
-impl IntoIterator for Dict {
-    type Item = (String, Value);
-    type IntoIter = DictIterator;
+impl<'a> IntoIterator for Dict<'a> {
+    type Item = (String, Value<'a>);
+    type IntoIter = DictIterator<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -698,21 +729,19 @@ impl DictKey {
 
 //////// DICT ITERATOR
 
-pub struct DictIterator {
+pub struct DictIterator<'a> {
     innards: FLDictIterator,
     len: usize,
+    owner: PhantomData<&'a ()>,
 }
 
-impl DictIterator {
+impl<'a> DictIterator<'a> {
     pub fn count(&self) -> u32 {
         unsafe { FLDictIterator_GetCount(&self.innards) }
     }
-}
 
-impl Iterator for DictIterator {
-    type Item = (String, Value);
-
-    fn next(&mut self) -> Option<Self::Item> {
+    /// Like `next`, but the key borrows from the dict instead of being copied into a `String`.
+    pub fn next_ref(&mut self) -> Option<(&'a str, Value<'a>)> {
         unsafe {
             let val = FLDictIterator_GetValue(&self.innards);
             if val.is_null() {
@@ -722,27 +751,35 @@ impl Iterator for DictIterator {
                 .as_str()
                 .unwrap_or_default();
             FLDictIterator_Next(&mut self.innards);
-            Some((key.to_string(), Value { cbl_ref: val }))
+            Some((key, Value::from_raw(val)))
         }
     }
 }
 
-impl std::iter::FusedIterator for DictIterator {}
+impl<'a> Iterator for DictIterator<'a> {
+    type Item = (String, Value<'a>);
 
-impl ExactSizeIterator for DictIterator {
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_ref().map(|(key, value)| (key.to_owned(), value))
+    }
+}
+
+impl std::iter::FusedIterator for DictIterator<'_> {}
+
+impl ExactSizeIterator for DictIterator<'_> {
     fn len(&self) -> usize {
         self.len
     }
 }
 
-impl Drop for DictIterator {
+impl Drop for DictIterator<'_> {
     fn drop(&mut self) {
         unsafe { FLDictIterator_End(&mut self.innards) };
     }
 }
 
-impl std::iter::FromIterator<(String, Value)> for MutableDict {
-    fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Self {
+impl<'a> std::iter::FromIterator<(String, Value<'a>)> for MutableDict {
+    fn from_iter<T: IntoIterator<Item = (String, Value<'a>)>>(iter: T) -> Self {
         let mut mut_dict = Self::new();
         for (key, value) in iter {
             mut_dict.at(&key).put_value(&value);

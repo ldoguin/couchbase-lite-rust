@@ -3,8 +3,8 @@ use self::couchbase_lite::*;
 
 pub mod utils;
 
-/// `IndexUpdater` implements `Iterator<Item = Value>` — iterating yields one
-/// `Value` per pending entry, and the count matches `updater.pending_count()`.
+/// `IndexUpdater::values()` yields one `Value` per pending entry, and the count matches
+/// `updater.pending_count()`.
 ///
 /// This test does not require the vector search extension: it only exercises
 /// the iterator protocol on the `IndexUpdater` struct itself.
@@ -44,11 +44,12 @@ fn index_updater_iterator() {
             .expect("updater should be Some");
 
         // Verify ExactSizeIterator reports the correct length.
-        assert_eq!(updater.len(), 4, "expected 4 pending entries");
+        assert_eq!(updater.values().len(), 4, "expected 4 pending entries");
+        assert_eq!(updater.pending_count(), 4);
 
-        // Consume via Iterator — each item should be a valid (non-null) Value.
+        // Consume via values() — each item should be a valid (non-null) Value.
         let mut seen = 0usize;
-        for val in updater {
+        for val in updater.values() {
             // The value is the integer stored in "v"; it must be a valid Fleece value.
             assert!(
                 val.as_i64().is_some(),
@@ -135,7 +136,9 @@ fn vector_index_create_and_query() {
         .expect("create query");
 
         let mut results = query.execute().expect("execute query");
-        let row = results.next().expect("expected at least one result row");
+        let row = results
+            .next_row()
+            .expect("expected at least one result row");
         let id = row.get(0).as_string().unwrap_or_default().to_string();
         assert_eq!(
             id, "vec_0",

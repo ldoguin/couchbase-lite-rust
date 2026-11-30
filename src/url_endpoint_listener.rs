@@ -266,9 +266,7 @@ impl UrlEndpointListener {
             let count = FLArray_Count(arr_const);
             let mut urls = Vec::with_capacity(count as usize);
             for i in 0..count {
-                let val = Value {
-                    cbl_ref: FLArray_Get(arr_const, i),
-                };
+                let val = Value::wrap(FLArray_Get(arr_const, i), &arr_const);
                 if let Some(s) = val.as_string() {
                     urls.push(s.to_string());
                 }

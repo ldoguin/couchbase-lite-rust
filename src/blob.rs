@@ -229,8 +229,8 @@ impl Blob {
     }
 
     /// The blob's metadata properties as a dictionary
-    pub fn properties(&self) -> Dict {
-        unsafe { Dict::new(CBLBlob_Properties(self.get_ref())) }
+    pub fn properties(&self) -> Dict<'_> {
+        unsafe { Dict::wrap(CBLBlob_Properties(self.get_ref()), self) }
     }
 
     //////// READING:

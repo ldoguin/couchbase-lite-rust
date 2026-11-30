@@ -114,19 +114,17 @@ impl Query {
     Parameters are specified in the query source as
     e.g. `$PARAM` (N1QL) or `["$PARAM"]` (JSON). In this example, the `parameters` dictionary
     to this call should have a key `PARAM` that maps to the value of the parameter. */
-    pub fn set_parameters(&self, parameters: &MutableDict) {
+    pub fn set_parameters(&mut self, parameters: &MutableDict) {
         unsafe {
             CBLQuery_SetParameters(self.get_ref(), parameters.get_ref());
         }
     }
 
-    /** Returns the query's current parameter bindings, if any. */
-    pub fn parameters(&self) -> Dict {
-        unsafe {
-            Dict {
-                cbl_ref: CBLQuery_Parameters(self.get_ref()),
-            }
-        }
+    /** Returns the query's current parameter bindings, if any.
+    The view borrows the query: `set_parameters` (which replaces the bindings, and so frees
+    the dict) can't be called while it is alive. */
+    pub fn parameters(&self) -> Dict<'_> {
+        unsafe { Dict::wrap(CBLQuery_Parameters(self.get_ref()), self) }
     }
 
     /** Returns information about the query, including the translated SQLite form, and the search
@@ -249,18 +247,35 @@ impl CblRef for ResultSet {
     }
 }
 
-impl Iterator for ResultSet {
-    type Item = Row;
+impl ResultSet {
+    /** Moves to the next result and returns it, or `None` after the last one.
 
-    fn next(&mut self) -> Option<Row> {
+    This is a "lending" iterator: the row's values live in the result set's current position, so
+    a `Row` (and the values read from it) borrows the result set, and is gone before the next
+    call to `next_row`. To keep data from a row, copy it out, or use [`Row::as_dict`] followed by
+    `mutable_copy` (or [`crate::from_value`] with the `serde` feature).
+
+    ```ignore
+    while let Some(row) = results.next_row() {
+        println!("{}", row.get(0).as_string().unwrap_or_default());
+    }
+    ``` */
+    pub fn next_row(&mut self) -> Option<Row<'_>> {
         unsafe {
             if !CBLResultSet_Next(self.get_ref()) {
                 return None;
             }
-            Some(Row {
-                cbl_ref: self.get_ref(),
-            })
         }
+        Some(Row { results: self })
+    }
+
+    /** Calls `f` on every remaining row, collecting what it returns. */
+    pub fn map_rows<T>(&mut self, mut f: impl FnMut(Row<'_>) -> T) -> Vec<T> {
+        let mut out = Vec::new();
+        while let Some(row) = self.next_row() {
+            out.push(f(row));
+        }
+        out
     }
 }
 
@@ -274,61 +289,55 @@ impl Drop for ResultSet {
 
 //////// ROW:
 
-/** A single result row from a Query. */
-pub struct Row {
-    cbl_ref: *mut CBLResultSet,
+/** A single result row from a Query. It borrows the `ResultSet` it came from, and the values
+read from it are valid until the result set moves to the next row. */
+pub struct Row<'a> {
+    results: &'a ResultSet,
 }
 
-impl Row {
+impl<'a> Row<'a> {
+    fn cbl_ref(&self) -> *mut CBLResultSet {
+        self.results.cbl_ref
+    }
+
     /** Returns the value of a column, given its (zero-based) index. */
-    pub fn get(&self, index: isize) -> Value {
-        unsafe {
-            Value {
-                cbl_ref: CBLResultSet_ValueAtIndex(self.cbl_ref, index as c_uint),
-            }
-        }
+    pub fn get(&self, index: isize) -> Value<'a> {
+        unsafe { Value::from_raw(CBLResultSet_ValueAtIndex(self.cbl_ref(), index as c_uint)) }
     }
 
     /** Returns the value of a column, given its name. */
-    pub fn get_key(&self, key: &str) -> Value {
+    pub fn get_key(&self, key: &str) -> Value<'a> {
         unsafe {
-            Value {
-                cbl_ref: CBLResultSet_ValueForKey(self.cbl_ref, from_str(key).get_ref()),
-            }
+            Value::from_raw(CBLResultSet_ValueForKey(
+                self.cbl_ref(),
+                from_str(key).get_ref(),
+            ))
         }
     }
 
     /** Returns the number of columns. (This is the same as `Query`::column_count.) */
     pub fn column_count(&self) -> isize {
         unsafe {
-            let query = CBLResultSet_GetQuery(self.cbl_ref);
+            let query = CBLResultSet_GetQuery(self.cbl_ref());
             CBLQuery_ColumnCount(query) as isize
         }
     }
 
     /** Returns the name of a column. */
-    pub fn column_name(&self, col: isize) -> Option<&str> {
+    pub fn column_name(&self, col: isize) -> Option<&'a str> {
         unsafe {
-            let query = CBLResultSet_GetQuery(self.cbl_ref);
+            let query = CBLResultSet_GetQuery(self.cbl_ref());
             CBLQuery_ColumnName(query, col as c_uint).as_str()
         }
     }
 
     /** Returns all of the columns as a Fleece array. */
-    pub fn as_array(&self) -> Array {
-        unsafe {
-            Array {
-                cbl_ref: CBLResultSet_ResultArray(self.cbl_ref),
-            }
-        }
+    pub fn as_array(&self) -> Array<'a> {
+        unsafe { Array::from_raw(CBLResultSet_ResultArray(self.cbl_ref())) }
     }
 
     /** Returns all of the columns as a Fleece dictionary. */
-    pub fn as_dict(&self) -> Dict {
-        unsafe {
-            Dict {
-                cbl_ref: CBLResultSet_ResultDict(self.cbl_ref),
-            }
-        }
+    pub fn as_dict(&self) -> Dict<'a> {
+        unsafe { Dict::from_raw(CBLResultSet_ResultDict(self.cbl_ref())) }
     }
 }

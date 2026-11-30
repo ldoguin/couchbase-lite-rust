@@ -68,8 +68,8 @@ fn query_add_listener_fires_on_registration() {
         let row_count_clone = Arc::clone(&row_count);
 
         let listener = query.add_listener(Box::new(move |q, token| {
-            if let Ok(rs) = q.copy_current_results(token) {
-                let n = rs.count();
+            if let Ok(mut rs) = q.copy_current_results(token) {
+                let n = rs.map_rows(|_| ()).len();
                 *row_count_clone.lock().unwrap() = Some(n);
             }
         }));
@@ -146,8 +146,8 @@ fn query_copy_current_results_matches_execute() {
         let snapshot_clone = Arc::clone(&snapshot);
 
         let listener = query.add_listener(Box::new(move |q, token| {
-            if let Ok(rs) = q.copy_current_results(token) {
-                let values: Vec<i64> = rs.map(|r| r.get(0).as_i64_or_0()).collect();
+            if let Ok(mut rs) = q.copy_current_results(token) {
+                let values: Vec<i64> = rs.map_rows(|r| r.get(0).as_i64_or_0());
                 *snapshot_clone.lock().unwrap() = values;
             }
         }));

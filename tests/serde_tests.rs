@@ -317,7 +317,7 @@ fn blob_ref_rejects_other_dicts() {
     let _leak_checker = LeakChecker::new();
 
     let fleece = to_fleece(&BTreeMap::from([("@type", "other"), ("digest", "x")])).unwrap();
-    let err = from_value::<BlobRef, _>(&fleece.root()).unwrap_err();
+    let err = from_value::<BlobRef>(&fleece.root()).unwrap_err();
     assert!(err.to_string().contains("expected a blob"), "{err}");
 }
 //////// ENCRYPTABLES
@@ -384,9 +384,9 @@ fn encrypted_rejects_plain_values() {
         ("ciphertext", "x"),
     ]))
     .unwrap();
-    assert!(from_value::<Encrypted<String>, _>(&fleece.root()).is_err());
+    assert!(from_value::<Encrypted<String>>(&fleece.root()).is_err());
     let fleece = to_fleece(&"plain").unwrap();
-    assert!(from_value::<Encrypted<String>, _>(&fleece.root()).is_err());
+    assert!(from_value::<Encrypted<String>>(&fleece.root()).is_err());
 }
 
 //////// SAVE_FROM AND REFERENCE CHECKS
@@ -463,4 +463,108 @@ fn save_from_rejects_dangling_blob_refs_with_their_path() {
             "nothing must be saved"
         );
     });
+}
+
+//////// BORROWED DESERIALIZATION
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct Borrowed<'a> {
+    name: &'a str,
+    tags: Vec<&'a str>,
+    #[serde(borrow)]
+    nested: BorrowedInner<'a>,
+    #[serde(borrow)]
+    by_key: BTreeMap<&'a str, i32>,
+    status: BorrowedStatus<'a>,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+struct BorrowedInner<'a> {
+    city: &'a str,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+enum BorrowedStatus<'a> {
+    Tagged(&'a str),
+}
+
+// Strings and map keys are borrowed straight from the document: no copies, so the result can't
+// outlive the document it was read from (tests/ui checks that the compiler enforces it).
+#[test]
+fn deserialization_borrows_from_the_document() {
+    utils::with_db(|db| {
+        let mut doc = Document::new_with_id("borrow");
+        doc.set_properties_as_json(
+            r#"{"name":"Ada","tags":["math","engines"],"nested":{"city":"London"},
+                "by_key":{"a":1,"b":2},"status":{"Tagged":"vip"}}"#,
+        )
+        .unwrap();
+        default_collection(db).save_document(&mut doc).unwrap();
+        let doc = default_collection(db).get_document("borrow").unwrap();
+
+        let props = doc.properties();
+        let borrowed: Borrowed = from_value(props).expect("borrowed deserialization");
+        assert_eq!(borrowed.name, "Ada");
+        assert_eq!(borrowed.tags, ["math", "engines"]);
+        assert_eq!(borrowed.nested.city, "London");
+        assert_eq!(borrowed.by_key, BTreeMap::from([("a", 1), ("b", 2)]));
+        assert_eq!(borrowed.status, BorrowedStatus::Tagged("vip"));
+    });
+}
+
+// Zero-copy, proven on an immutable document: the borrowed strings are slices of the document's
+// own data buffer.
+#[test]
+fn borrowed_strings_point_into_the_fleece_data() {
+    init_logging();
+    let _leak_checker = LeakChecker::new();
+
+    #[derive(Serialize)]
+    struct Source<'a> {
+        name: &'a str,
+        tags: Vec<&'a str>,
+    }
+    #[derive(Deserialize)]
+    struct Target<'a> {
+        name: &'a str,
+        tags: Vec<&'a str>,
+    }
+    let fleece = to_fleece(&Source {
+        name: "a rather long string that is stored once, as is, in the document",
+        tags: vec!["first tag value", "second tag value"],
+    })
+    .unwrap();
+    let data = fleece.data().as_ptr_range();
+    let inside = |s: &str| data.contains(&s.as_ptr());
+
+    let target: Target = from_value(fleece.root()).unwrap();
+    assert!(
+        inside(target.name),
+        "name is a copy, not a slice of the data"
+    );
+    assert!(target.tags.iter().all(|t| inside(t)), "tags are copies");
+}
+// Owned types keep working through the same entry points, from any Fleece view.
+#[test]
+fn from_value_accepts_every_fleece_view() {
+    init_logging();
+    let _leak_checker = LeakChecker::new();
+
+    let fleece = to_fleece(&BTreeMap::from([("k", vec![1, 2, 3])])).unwrap();
+    let from_value_view: BTreeMap<String, Vec<i32>> = from_value(fleece.root()).unwrap();
+    let from_dict: BTreeMap<String, Vec<i32>> = from_value(fleece.as_dict()).unwrap();
+    let from_ref: BTreeMap<String, Vec<i32>> = from_value(&fleece.as_dict()).unwrap();
+    assert_eq!(from_value_view, from_dict);
+    assert_eq!(from_dict, from_ref);
+
+    let mut mutable = MutableDict::new();
+    mutable.at("n").put_i64(7);
+    assert_eq!(from_value::<BTreeMap<&str, i64>>(&mutable).unwrap()["n"], 7);
+    let mut list = MutableArray::new();
+    list.append().put_null();
+    list.append().put_i64(5);
+    assert_eq!(
+        from_value::<Vec<Option<i64>>>(&list).unwrap(),
+        [None, Some(5)]
+    );
 }

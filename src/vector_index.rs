@@ -185,12 +185,11 @@ impl Collection {
 
 /// Used to supply computed vectors for a lazy vector index.
 ///
-/// Implements `Iterator<Item = Value>` — each yielded `Value` is the document
+/// Read the values with [`IndexUpdater::value`] or [`IndexUpdater::values`] — each is the document
 /// field expression result for one pending entry. Call `set_vector` or `skip`
 /// with the same index before calling `finish`.
 pub struct IndexUpdater {
     cbl_ref: *mut CBLIndexUpdater,
-    cursor: usize,
 }
 
 impl CblRef for IndexUpdater {
@@ -202,7 +201,7 @@ impl CblRef for IndexUpdater {
 
 impl IndexUpdater {
     pub(crate) const fn take_ownership(cbl_ref: *mut CBLIndexUpdater) -> Self {
-        Self { cbl_ref, cursor: 0 }
+        Self { cbl_ref }
     }
 
     /// Returns the number of vectors that need to be computed.
@@ -213,10 +212,15 @@ impl IndexUpdater {
     }
 
     /// Returns the Fleece value at `index` whose vector needs to be computed.
-    pub fn value(&self, index: usize) -> Value {
-        Value {
-            cbl_ref: unsafe { CBLIndexUpdater_Value(self.cbl_ref, index) },
-        }
+    /// The value borrows the updater, so it can't be used after [`IndexUpdater::finish`].
+    pub fn value(&self, index: usize) -> Value<'_> {
+        Value::wrap(unsafe { CBLIndexUpdater_Value(self.cbl_ref, index) }, self)
+    }
+
+    /// Iterates over the values that need vectors computed, in index order.
+    /// `set_vector` and `skip` can be called while iterating.
+    pub fn values(&self) -> impl ExactSizeIterator<Item = Value<'_>> {
+        (0..self.pending_count()).map(|i| self.value(i))
     }
 
     /// Sets the computed vector for the entry at `index`.
@@ -258,32 +262,6 @@ impl Drop for IndexUpdater {
         unsafe { release(self.cbl_ref) }
     }
 }
-
-/// Iterates over the values that need vectors computed.
-///
-/// Each item corresponds to the document field expression result for one
-/// pending entry. The iterator index matches the `index` parameter expected
-/// by `set_vector` and `skip`.
-impl Iterator for IndexUpdater {
-    type Item = Value;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.cursor >= self.pending_count() {
-            return None;
-        }
-        let raw = unsafe { CBLIndexUpdater_Value(self.cbl_ref, self.cursor) };
-        self.cursor += 1;
-        // Value is a borrowed view — it does not own the pointer and has no Drop.
-        Some(Value { cbl_ref: raw })
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.pending_count().saturating_sub(self.cursor);
-        (remaining, Some(remaining))
-    }
-}
-
-impl ExactSizeIterator for IndexUpdater {}
 
 // ── QueryIndex::begin_update ──────────────────────────────────────────────────
 
