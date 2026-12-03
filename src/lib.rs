@@ -64,6 +64,7 @@ pub mod url_endpoint_listener;
 pub mod vector_index;
 
 mod c_api;
+mod ffi_guard;
 
 use self::c_api::{
     CBLListenerToken, CBLRefCounted, CBL_DumpInstances, CBL_InstanceCount, CBL_Release, CBL_Retain,

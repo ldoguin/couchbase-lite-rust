@@ -61,7 +61,8 @@ pub fn unregister_predictive_model(name: &str) {
 // ── C callbacks ───────────────────────────────────────────────────────────────
 
 unsafe extern "C" fn c_prediction(context: *mut std::ffi::c_void, input: FLDict) -> FLMutableDict {
-    unsafe {
+    // On a panic, answer "no prediction" (null), like a model that returns `None`.
+    crate::ffi_guard::guard("prediction", std::ptr::null_mut(), || unsafe {
         let model = &*(context as *const Box<dyn PredictiveModel>);
         // Wrap the input FLDict as a borrowed Dict. The lifetime is tied to the
         // callback invocation, which is safe because CBL keeps the dict alive.
@@ -76,12 +77,13 @@ unsafe extern "C" fn c_prediction(context: *mut std::ffi::c_void, input: FLDict)
             }
             None => std::ptr::null_mut(),
         }
-    }
+    })
 }
 
 unsafe extern "C" fn c_unregistered(context: *mut std::ffi::c_void) {
-    unsafe {
+    // Dropping the model runs its `Drop`, which is user code too.
+    crate::ffi_guard::guard("prediction unregistered", (), || unsafe {
         // Reconstruct and drop the box, freeing the model.
         let _ = Box::from_raw(context as *mut Box<dyn PredictiveModel>);
-    }
+    })
 }

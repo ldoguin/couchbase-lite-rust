@@ -134,13 +134,13 @@ unsafe extern "C" fn c_database_buffer_notifications(
     context: *mut ::std::os::raw::c_void,
     db: *mut CBLDatabase,
 ) {
-    unsafe {
+    crate::ffi_guard::guard("database buffer notifications", (), || unsafe {
         let callback: BufferNotifications = std::mem::transmute(context);
 
         let database = Database::reference(db.cast::<CBLDatabase>());
 
         callback(&database);
-    }
+    })
 }
 
 /// A connection to an open database

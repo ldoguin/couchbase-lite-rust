@@ -52,9 +52,9 @@ unsafe extern "C" fn c_query_change_listener(
     // The token is owned by the `Listener` returned from `add_listener`; dropping it here would remove the listener.
     let token = std::mem::ManuallyDrop::new(ListenerToken::new(token));
 
-    unsafe {
+    crate::ffi_guard::guard("query change listener", (), || unsafe {
         (*callback)(&query, &token);
-    }
+    })
 }
 
 /** A compiled database query. */

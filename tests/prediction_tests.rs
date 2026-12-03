@@ -131,6 +131,44 @@ fn model_returning_none_gives_null() {
     unregister_predictive_model(model_name);
 }
 
+// ── a panicking model must not take the process down ──────────────────────────
+
+/// A panic in `predict` is caught at the C boundary (it would abort the process otherwise) and
+/// the PREDICTION() expression evaluates to NULL, like a model that returns `None`.
+#[test]
+#[cfg(feature = "enterprise")]
+fn panicking_model_does_not_abort() {
+    struct Panics;
+    impl PredictiveModel for Panics {
+        fn predict(&self, _input: fleece::Dict) -> Option<MutableDict> {
+            panic!("the model panicked on purpose");
+        }
+    }
+
+    let model_name = "panic_model";
+    register_predictive_model(model_name, Panics);
+
+    utils::with_db(|db| {
+        let coll = db.default_collection_or_error().unwrap();
+        let mut doc = Document::new_with_id("panic_doc");
+        doc.set_properties_as_json(r#"{"x": 1}"#).unwrap();
+        coll.save_document(&mut doc).unwrap();
+
+        let query = Query::new(
+            db,
+            QueryLanguage::N1QL,
+            "SELECT PREDICTION(panic_model, {\"x\": _.x}).result FROM _",
+        )
+        .expect("create query");
+
+        let mut results = query.execute().expect("execute");
+        let row = results.next_row().expect("expected one result row");
+        assert!(row.get(0).as_i64().is_none());
+    });
+
+    unregister_predictive_model(model_name);
+}
+
 // ── model receives input fields ───────────────────────────────────────────────
 
 /// The `input` dict passed to `predict` contains the fields from the query's

@@ -49,12 +49,13 @@ impl ListenerAuthenticator {
             username: crate::c_api::FLString,
             password: crate::c_api::FLString,
         ) -> bool {
-            unsafe {
+            // On a panic, refuse the login.
+            crate::ffi_guard::guard("password authenticator", false, || unsafe {
                 let cb = &*(context as *const PasswordCallback);
                 let u = username.to_string().unwrap_or_default();
                 let p = password.to_string().unwrap_or_default();
                 cb(u, p)
-            }
+            })
         }
 
         let auth_cb: CBLListenerPasswordAuthCallback = Some(c_password_cb);

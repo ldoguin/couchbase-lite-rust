@@ -154,7 +154,7 @@ unsafe extern "C" fn c_collection_change_listener(
     change: *const CBLCollectionChange,
 ) {
     let callback = context as *const CollectionChangeListener;
-    unsafe {
+    crate::ffi_guard::guard("collection change listener", (), || unsafe {
         if let Some(change) = change.as_ref() {
             let collection = Collection::reference(change.collection as *mut CBLCollection);
             let doc_ids = std::slice::from_raw_parts(change.docIDs, change.numDocs as usize)
@@ -164,5 +164,5 @@ unsafe extern "C" fn c_collection_change_listener(
 
             (*callback)(collection, doc_ids);
         }
-    }
+    })
 }

@@ -220,10 +220,13 @@ unsafe extern "C" fn invoke_log_callback(
     if let Some(cb) = callback {
         let domain = Domain::from_u8(c_domain).unwrap_or(Domain::None);
         let level = Level::from_u8(c_level).unwrap_or(Level::None);
-        cb(
-            domain,
-            level,
-            unsafe { msg.as_str() }.unwrap_or("Empty error"),
-        );
+        // Don't log the panic through the logger that just panicked: it goes to stderr.
+        crate::ffi_guard::guard("log", (), || {
+            cb(
+                domain,
+                level,
+                unsafe { msg.as_str() }.unwrap_or("Empty error"),
+            )
+        });
     }
 }

@@ -69,7 +69,8 @@ unsafe extern "C" fn c_conflict_handler(
     document_being_saved: *mut CBLDocument,
     conflicting_document: *const CBLDocument,
 ) -> bool {
-    unsafe {
+    // On a panic, cancel the save rather than overwrite anything.
+    crate::ffi_guard::guard("conflict handler", false, || unsafe {
         let callback: ConflictHandler = std::mem::transmute(context);
         let remote_document = &Document::reference(conflicting_document as *mut CBLDocument);
 
@@ -81,7 +82,7 @@ unsafe extern "C" fn c_conflict_handler(
                 Some(remote_document)
             },
         )
-    }
+    })
 }
 
 //////// DATABASE'S DOCUMENT API (deprecated — delegates to default collection):
@@ -196,12 +197,12 @@ unsafe extern "C" fn c_collection_document_change_listener(
     change: *const CBLDocumentChange,
 ) {
     let callback = context as *const CollectionDocumentChangeListener;
-    unsafe {
+    crate::ffi_guard::guard("document change listener", (), || unsafe {
         if let Some(change) = change.as_ref() {
             let collection = Collection::reference(change.collection as *mut CBLCollection);
             (*callback)(collection, change.docID.to_string());
         }
-    }
+    })
 }
 
 impl Collection {

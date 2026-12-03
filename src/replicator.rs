@@ -464,14 +464,19 @@ unsafe extern "C" fn c_replication_push_filter(
     document: *mut CBLDocument,
     flags: CBLDocumentFlags,
 ) -> bool {
-    unsafe { run_filter(context, document, flags, true) }
+    // On a panic, do not replicate the document (fail closed).
+    crate::ffi_guard::guard("push filter", false, || unsafe {
+        run_filter(context, document, flags, true)
+    })
 }
 unsafe extern "C" fn c_replication_pull_filter(
     context: *mut ::std::os::raw::c_void,
     document: *mut CBLDocument,
     flags: CBLDocumentFlags,
 ) -> bool {
-    unsafe { run_filter(context, document, flags, false) }
+    crate::ffi_guard::guard("pull filter", false, || unsafe {
+        run_filter(context, document, flags, false)
+    })
 }
 fn read_document_flags(flags: CBLDocumentFlags) -> (bool, bool) {
     (flags & DELETED != 0, flags & ACCESS_REMOVED != 0)
@@ -497,7 +502,8 @@ unsafe extern "C" fn c_replication_conflict_resolver(
     local_document: *const CBLDocument,
     remote_document: *const CBLDocument,
 ) -> *const CBLDocument {
-    unsafe {
+    // On a panic, keep the local revision, which is also what no resolver at all does.
+    crate::ffi_guard::guard("conflict resolver", local_document, || unsafe {
         let context = &*(context as *const CallbackContext);
         let doc_id = document_id.to_string().unwrap_or_default();
         let local = (!local_document.is_null())
@@ -530,7 +536,20 @@ unsafe extern "C" fn c_replication_conflict_resolver(
                 resolved_ref
             }
         }
-    }
+    })
+}
+
+/// Runs a property encryptor/decryptor. If it panics, the document fails with a crypto error (it
+/// is never replicated unencrypted or undecrypted) instead of aborting the process.
+#[cfg(feature = "enterprise")]
+fn guard_crypto(cbl_error: *mut CBLError, f: impl FnOnce() -> FLSliceResult) -> FLSliceResult {
+    crate::ffi_guard::guard_with("property encryptor/decryptor", f, || {
+        // SAFETY: the library passes a valid out-parameter, or null.
+        if let Some(error) = unsafe { cbl_error.as_mut() } {
+            *error = Error::cbl_error(CouchbaseLiteError::Crypto).as_cbl_error();
+        }
+        FLSliceResult::null()
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -557,6 +576,35 @@ pub type DefaultCollectionPropertyEncryptor = fn(
 #[unsafe(no_mangle)]
 #[cfg(feature = "enterprise")]
 pub extern "C" fn c_default_collection_property_encryptor(
+    context: *mut ::std::os::raw::c_void,
+    scope: FLString,
+    collection: FLString,
+    document_id: FLString,
+    properties: FLDict,
+    key_path: FLString,
+    input: FLSlice,
+    algorithm: *mut FLStringResult,
+    kid: *mut FLStringResult,
+    cbl_error: *mut CBLError,
+) -> FLSliceResult {
+    guard_crypto(cbl_error, || {
+        c_default_collection_property_encryptor_inner(
+            context,
+            scope,
+            collection,
+            document_id,
+            properties,
+            key_path,
+            input,
+            algorithm,
+            kid,
+            cbl_error,
+        )
+    })
+}
+
+#[cfg(feature = "enterprise")]
+fn c_default_collection_property_encryptor_inner(
     context: *mut ::std::os::raw::c_void,
     _scope: FLString,
     _collection: FLString,
@@ -635,6 +683,35 @@ pub type CollectionPropertyEncryptor = fn(
 #[unsafe(no_mangle)]
 #[cfg(feature = "enterprise")]
 pub extern "C" fn c_collection_property_encryptor(
+    context: *mut ::std::os::raw::c_void,
+    scope: FLString,
+    collection: FLString,
+    document_id: FLString,
+    properties: FLDict,
+    key_path: FLString,
+    input: FLSlice,
+    algorithm: *mut FLStringResult,
+    kid: *mut FLStringResult,
+    cbl_error: *mut CBLError,
+) -> FLSliceResult {
+    guard_crypto(cbl_error, || {
+        c_collection_property_encryptor_inner(
+            context,
+            scope,
+            collection,
+            document_id,
+            properties,
+            key_path,
+            input,
+            algorithm,
+            kid,
+            cbl_error,
+        )
+    })
+}
+
+#[cfg(feature = "enterprise")]
+fn c_collection_property_encryptor_inner(
     context: *mut ::std::os::raw::c_void,
     scope: FLString,
     collection: FLString,
@@ -756,6 +833,35 @@ pub type DefaultCollectionPropertyDecryptor = fn(
 #[cfg(feature = "enterprise")]
 pub extern "C" fn c_default_collection_property_decryptor(
     context: *mut ::std::os::raw::c_void,
+    scope: FLString,
+    collection: FLString,
+    document_id: FLString,
+    properties: FLDict,
+    key_path: FLString,
+    input: FLSlice,
+    algorithm: FLString,
+    kid: FLString,
+    cbl_error: *mut CBLError,
+) -> FLSliceResult {
+    guard_crypto(cbl_error, || {
+        c_default_collection_property_decryptor_inner(
+            context,
+            scope,
+            collection,
+            document_id,
+            properties,
+            key_path,
+            input,
+            algorithm,
+            kid,
+            cbl_error,
+        )
+    })
+}
+
+#[cfg(feature = "enterprise")]
+fn c_default_collection_property_decryptor_inner(
+    context: *mut ::std::os::raw::c_void,
     _scope: FLString,
     _collection: FLString,
     document_id: FLString,
@@ -833,6 +939,35 @@ pub type CollectionPropertyDecryptor = fn(
 #[unsafe(no_mangle)]
 #[cfg(feature = "enterprise")]
 pub extern "C" fn c_collection_property_decryptor(
+    context: *mut ::std::os::raw::c_void,
+    scope: FLString,
+    collection: FLString,
+    document_id: FLString,
+    properties: FLDict,
+    key_path: FLString,
+    input: FLSlice,
+    algorithm: FLString,
+    kid: FLString,
+    cbl_error: *mut CBLError,
+) -> FLSliceResult {
+    guard_crypto(cbl_error, || {
+        c_collection_property_decryptor_inner(
+            context,
+            scope,
+            collection,
+            document_id,
+            properties,
+            key_path,
+            input,
+            algorithm,
+            kid,
+            cbl_error,
+        )
+    })
+}
+
+#[cfg(feature = "enterprise")]
+fn c_collection_property_decryptor_inner(
     context: *mut ::std::os::raw::c_void,
     scope: FLString,
     collection: FLString,
@@ -1524,10 +1659,10 @@ unsafe extern "C" fn c_replicator_change_listener(
     status: *const CBLReplicatorStatus,
 ) {
     let callback = context as *const ReplicatorChangeListener;
-    unsafe {
+    crate::ffi_guard::guard("replicator change listener", (), || unsafe {
         let status: ReplicatorStatus = (*status).into();
         (*callback)(status);
-    }
+    })
 }
 
 /** A callback that notifies you when documents are replicated. */
@@ -1547,7 +1682,7 @@ unsafe extern "C" fn c_replicator_document_change_listener(
         Direction::Pulled
     };
 
-    unsafe {
+    crate::ffi_guard::guard("replicated document listener", (), || unsafe {
         let repl_documents = std::slice::from_raw_parts(documents, num_documents as usize)
             .iter()
             .filter_map(|document| {
@@ -1562,7 +1697,7 @@ unsafe extern "C" fn c_replicator_document_change_listener(
             .collect();
 
         (*callback)(direction, repl_documents);
-    }
+    })
 }
 
 /** Flags describing a replicated document. */
