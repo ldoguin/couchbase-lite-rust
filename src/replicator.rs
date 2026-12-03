@@ -604,6 +604,8 @@ pub extern "C" fn c_default_collection_property_encryptor(
 }
 
 #[cfg(feature = "enterprise")]
+// Mirrors the C callback signature
+#[allow(clippy::too_many_arguments)]
 fn c_default_collection_property_encryptor_inner(
     context: *mut ::std::os::raw::c_void,
     _scope: FLString,
@@ -711,6 +713,8 @@ pub extern "C" fn c_collection_property_encryptor(
 }
 
 #[cfg(feature = "enterprise")]
+// Mirrors the C callback signature
+#[allow(clippy::too_many_arguments)]
 fn c_collection_property_encryptor_inner(
     context: *mut ::std::os::raw::c_void,
     scope: FLString,
@@ -860,6 +864,8 @@ pub extern "C" fn c_default_collection_property_decryptor(
 }
 
 #[cfg(feature = "enterprise")]
+// Mirrors the C callback signature
+#[allow(clippy::too_many_arguments)]
 fn c_default_collection_property_decryptor_inner(
     context: *mut ::std::os::raw::c_void,
     _scope: FLString,
@@ -967,6 +973,8 @@ pub extern "C" fn c_collection_property_decryptor(
 }
 
 #[cfg(feature = "enterprise")]
+// Mirrors the C callback signature
+#[allow(clippy::too_many_arguments)]
 fn c_collection_property_decryptor_inner(
     context: *mut ::std::os::raw::c_void,
     scope: FLString,

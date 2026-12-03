@@ -72,7 +72,7 @@ fn memory_stays_flat_under_repeated_work() {
         .unwrap_or(20_000);
 
     utils::with_db(|db| {
-        let mut work = |i: usize| {
+        let work = |i: usize| {
             // Update a bounded set of documents, so the database itself doesn't grow much
             let mut doc = Document::new_with_id(&format!("doc-{}", i % 50));
             let mut props = doc.mutable_properties();
