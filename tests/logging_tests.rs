@@ -11,6 +11,20 @@ pub mod utils;
 // open databases, must not overlap. cargo runs tests in parallel: take this lock in every test.
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// The setters were removed from the public API (see `LogConfig`): these tests deliberately change
+// sinks with databases open, which is only safe because they never overlap.
+fn set_console_log_sink(sink: ConsoleLogSink) {
+    unsafe { LogConfig::new().console(sink).apply_unchecked() }
+}
+
+fn set_custom_log_sink(sink: CustomLogSink) {
+    unsafe { LogConfig::new().custom(sink).apply_unchecked() }
+}
+
+fn set_file_log_sink(sink: &FileLogSink) {
+    unsafe { LogConfig::new().file(sink.clone()).apply_unchecked() }
+}
+
 fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
 }

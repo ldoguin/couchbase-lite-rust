@@ -134,46 +134,147 @@ impl FileLogSink {
     }
 }
 
-/** Set the console log sink. To disable the console log sink, set the log level to None. */
-pub fn set_console_log_sink(log_sink: ConsoleLogSink) {
-    unsafe {
-        CBLLogSinks_SetConsole(CBLConsoleLogSink {
-            level: log_sink.level as u8,
-            domains: log_sink.domains.bits() as u16,
-        })
+/** Log configuration, applied once at startup with [`LogConfig::init`].
+
+With Couchbase Lite 4.1.3, changing a log sink while another thread is logging (opening a database,
+replicating, ...) can deadlock inside the library: two threads end up waiting on each other's logging
+locks. So the sinks can only be set through this builder, before the first database is opened: the
+first [`Database::open`](crate::Database::open) seals the configuration, and `init` then returns
+[`LogInitError::AlreadySealed`]. A sink left unset keeps its current value. To disable a sink, set
+its level to `None`.
+
+```no_run
+use couchbase_lite::logging::*;
+LogConfig::new()
+    .console(ConsoleLogSink { level: Level::Error, domains: DomainMask::ALL })
+    .file(FileLogSink::new(Level::Info, "/var/log/myapp").plaintext())
+    .init()
+    .expect("log configuration must come before the first database is opened");
+```
+*/
+#[derive(Default)]
+pub struct LogConfig {
+    console: Option<ConsoleLogSink>,
+    custom: Option<CustomLogSink>,
+    file: Option<FileLogSink>,
+}
+
+/// Why [`LogConfig::init`] refused to apply a configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogInitError {
+    /// A database was already opened: changing log sinks now could deadlock Couchbase Lite.
+    AlreadySealed,
+}
+
+impl std::fmt::Display for LogInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadySealed => f.write_str(
+                "log sinks can't change after the first database was opened (it can deadlock \
+                 Couchbase Lite): configure logging at startup",
+            ),
+        }
     }
 }
 
-/** Set the custom log sink. To disable the custom log sink, set the log level to None. */
-pub fn set_custom_log_sink(log_sink: CustomLogSink) {
-    unsafe {
-        *LOG_CALLBACK.write().unwrap_or_else(|e| e.into_inner()) = log_sink.callback;
+impl std::error::Error for LogInitError {}
 
-        CBLLogSinks_SetCustom(CBLCustomLogSink {
-            level: log_sink.level as u8,
-            callback: Some(invoke_log_callback),
-            domains: log_sink.domains.bits() as u16,
-        })
+impl LogConfig {
+    /// A configuration that changes nothing until sinks are added.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the console log sink.
+    pub fn console(mut self, sink: ConsoleLogSink) -> Self {
+        self.console = Some(sink);
+        self
+    }
+
+    /// Set the custom log sink.
+    pub fn custom(mut self, sink: CustomLogSink) -> Self {
+        self.custom = Some(sink);
+        self
+    }
+
+    /// Set the file log sink. Log files are written to the sink's directory, which must exist.
+    pub fn file(mut self, sink: FileLogSink) -> Self {
+        self.file = Some(sink);
+        self
+    }
+
+    /// Apply the configuration, unless a database was already opened.
+    pub fn init(self) -> Result<(), LogInitError> {
+        // Hold the lock while applying, so a concurrent first `Database::open` waits for us
+        let state = LOG_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if *state == LogState::Sealed {
+            return Err(LogInitError::AlreadySealed);
+        }
+        // SAFETY: no database exists, so no thread of ours is logging
+        unsafe { self.apply() };
+        Ok(())
+    }
+
+    /// Apply the configuration even if databases are open.
+    ///
+    /// # Safety
+    /// Couchbase Lite 4.1.3 can deadlock if a sink changes while another thread is logging. The
+    /// caller must make sure no other thread uses Couchbase Lite while this runs.
+    pub unsafe fn apply_unchecked(self) {
+        let _state = LOG_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe { self.apply() };
+    }
+
+    unsafe fn apply(self) {
+        if let Some(sink) = self.console {
+            unsafe {
+                CBLLogSinks_SetConsole(CBLConsoleLogSink {
+                    level: sink.level as u8,
+                    domains: sink.domains.bits() as u16,
+                })
+            }
+        }
+        if let Some(sink) = self.custom {
+            *LOG_CALLBACK.write().unwrap_or_else(|e| e.into_inner()) = sink.callback;
+            unsafe {
+                CBLLogSinks_SetCustom(CBLCustomLogSink {
+                    level: sink.level as u8,
+                    callback: Some(invoke_log_callback),
+                    domains: sink.domains.bits() as u16,
+                })
+            }
+        }
+        if let Some(sink) = self.file {
+            let directory = from_str(&sink.directory);
+            unsafe {
+                CBLLogSinks_SetFile(CBLFileLogSink {
+                    level: sink.level as u8,
+                    directory: directory.get_ref(),
+                    maxKeptFiles: sink.max_kept_files,
+                    maxSize: sink.max_size,
+                    usePlaintext: sink.use_plaintext,
+                })
+            }
+        }
     }
 }
 
-/** Set the file log sink. To disable the file log sink (the default), set the log level to None.
-Log files are written to the sink's directory, which must exist.
+#[derive(PartialEq, Eq)]
+enum LogState {
+    Open,
+    Sealed,
+}
 
-Configure the log sinks once, at startup, before other threads use Couchbase Lite. With Couchbase
-Lite 4.1.3, changing a sink while another thread is logging (opening a database, replicating, ...)
-can deadlock inside the library: two threads end up waiting on each other's logging locks. */
-pub fn set_file_log_sink(log_sink: &FileLogSink) {
-    let directory = from_str(&log_sink.directory);
-    unsafe {
-        CBLLogSinks_SetFile(CBLFileLogSink {
-            level: log_sink.level as u8,
-            directory: directory.get_ref(),
-            maxKeptFiles: log_sink.max_kept_files,
-            maxSize: log_sink.max_size,
-            usePlaintext: log_sink.use_plaintext,
-        })
-    }
+static LOG_STATE: std::sync::Mutex<LogState> = std::sync::Mutex::new(LogState::Open);
+
+/// Called when a database is opened: from now on the log sinks can't change.
+pub(crate) fn seal() {
+    *LOG_STATE.lock().unwrap_or_else(|e| e.into_inner()) = LogState::Sealed;
+}
+
+/// Whether the log configuration is sealed (a database has been opened).
+pub fn is_sealed() -> bool {
+    *LOG_STATE.lock().unwrap_or_else(|e| e.into_inner()) == LogState::Sealed
 }
 
 /** The current console log sink (by default, warnings and up in all domains). */
@@ -211,7 +312,7 @@ pub fn file_log_sink() -> FileLogSink {
 
 //////// INTERNALS:
 
-// Written by `set_custom_log_sink` while Couchbase Lite threads may be logging: needs a lock.
+// Written by `LogConfig::apply` while Couchbase Lite threads may be logging: needs a lock.
 static LOG_CALLBACK: RwLock<LogCallback> = RwLock::new(None);
 
 unsafe extern "C" fn invoke_log_callback(

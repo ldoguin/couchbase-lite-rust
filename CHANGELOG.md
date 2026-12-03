@@ -7,6 +7,11 @@ and concurrency fixes. Binds Couchbase Lite C 4.1.3, like 4.1.3-0.
 
 ### Breaking changes
 
+- **Log sinks are configured once, before the first database is opened.** `set_console_log_sink`,
+  `set_custom_log_sink` and `set_file_log_sink` are gone: use `LogConfig::new().console(..).custom(..)
+  .file(..).init()`. The first `Database::open` seals the configuration and `init` then returns
+  `LogInitError::AlreadySealed`, because Couchbase Lite 4.1.3 can deadlock when a sink changes while
+  another thread logs. `LogConfig::apply_unchecked` (unsafe) bypasses the check; `is_sealed()` reports it.
 - **Fleece values carry a lifetime.** `Value`, `Dict`, `Array` and their iterators borrow the data
   they point into (a document, a mutable collection, a result row...), so they can no longer
   outlive their owner or be used across a mutation. `Value::as_string` and `as_data` return

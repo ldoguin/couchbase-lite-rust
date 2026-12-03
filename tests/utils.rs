@@ -28,14 +28,21 @@ fn logger(domain: logging::Domain, level: logging::Level, message: &str) {
 }
 
 pub fn init_logging() {
-    logging::set_custom_log_sink(CustomLogSink {
-        level: logging::Level::Verbose,
-        callback: Some(logger),
-        domains: logging::DomainMask::ALL,
-    });
-    logging::set_console_log_sink(logging::ConsoleLogSink {
-        level: logging::Level::None,
-        domains: logging::DomainMask::ALL,
+    // Once per process: log sinks can't change after the first database is opened. Tests that
+    // open a database before calling this just keep the default sinks.
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = logging::LogConfig::new()
+            .custom(CustomLogSink {
+                level: logging::Level::Verbose,
+                callback: Some(logger),
+                domains: logging::DomainMask::ALL,
+            })
+            .console(logging::ConsoleLogSink {
+                level: logging::Level::None,
+                domains: logging::DomainMask::ALL,
+            })
+            .init();
     });
 }
 

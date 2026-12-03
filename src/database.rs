@@ -192,6 +192,8 @@ impl Database {
 
     unsafe fn _open(name: &str, config_ptr: *const CBLDatabaseConfiguration) -> Result<Self> {
         let mut err = CBLError::default();
+        // Opening a database starts logging: the log sinks can't change from here on
+        crate::logging::seal();
         unsafe {
             let db_ref = CBLDatabase_Open(from_str(name).get_ref(), config_ptr, &mut err);
             if db_ref.is_null() {
