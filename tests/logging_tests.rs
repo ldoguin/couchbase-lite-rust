@@ -6,8 +6,18 @@ use self::couchbase_lite::*;
 
 pub mod utils;
 
+// Couchbase Lite 4.1.3 can deadlock (two threads waiting on locks inside its logging code) when a
+// log sink is reconfigured while another thread logs, so these tests, which reconfigure sinks and
+// open databases, must not overlap. cargo runs tests in parallel: take this lock in every test.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn console_sink_can_be_read_back() {
+    let _serial = one_at_a_time();
     let original = console_log_sink();
     assert_eq!(original.level, Level::Warning, "warnings and up by default");
 
@@ -24,6 +34,7 @@ fn console_sink_can_be_read_back() {
 
 #[test]
 fn file_sink_writes_log_files_and_can_be_read_back() {
+    let _serial = one_at_a_time();
     let disabled = file_log_sink();
     assert_eq!(disabled.level, Level::None, "disabled by default");
 
@@ -72,6 +83,7 @@ fn file_sink_writes_log_files_and_can_be_read_back() {
 
 #[test]
 fn default_file_sink_settings_come_from_couchbase_lite() {
+    let _serial = one_at_a_time();
     let sink = FileLogSink::new(Level::Info, "somewhere");
     assert_eq!(sink.max_kept_files, 2);
     assert_eq!(sink.max_size, 512 * 1024);
@@ -88,6 +100,7 @@ fn count_messages(_domain: Domain, _level: Level, _message: &str) {
 // The callback lives in a lock (it is written while Couchbase Lite threads may be logging).
 #[test]
 fn custom_sink_callback_is_called_and_can_be_read_back() {
+    let _serial = one_at_a_time();
     assert!(custom_log_sink().callback.is_none(), "disabled by default");
 
     set_custom_log_sink(CustomLogSink {

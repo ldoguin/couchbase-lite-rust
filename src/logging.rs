@@ -158,7 +158,11 @@ pub fn set_custom_log_sink(log_sink: CustomLogSink) {
 }
 
 /** Set the file log sink. To disable the file log sink (the default), set the log level to None.
-Log files are written to the sink's directory, which must exist. */
+Log files are written to the sink's directory, which must exist.
+
+Configure the log sinks once, at startup, before other threads use Couchbase Lite. With Couchbase
+Lite 4.1.3, changing a sink while another thread is logging (opening a database, replicating, ...)
+can deadlock inside the library: two threads end up waiting on each other's logging locks. */
 pub fn set_file_log_sink(log_sink: &FileLogSink) {
     let directory = from_str(&log_sink.directory);
     unsafe {
