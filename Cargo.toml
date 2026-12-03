@@ -38,9 +38,6 @@ features = ["user-hooks"]
 [build-dependencies]
 bindgen = "0.73.0"
 fs_extra = "1.2.0"
-# bindgen 0.73 accepts prettyplease up to 0.3 but only compiles with 0.2 (0.3 is built on syn 3),
-# so a fresh resolution picks 0.3 and bindgen fails to build. Keep it on 0.2.
-prettyplease = ">=0.2.7, <0.3"
 
 [lib]
 bench = false
