@@ -63,11 +63,8 @@ fn replicators_can_be_created_from_many_threads_at_once() {
                 // every thread starts creating at the same moment
                 barrier.wait();
                 for _ in 0..PER_THREAD {
-                    let replicator = Replicator::new(
-                        config(&source, &target),
-                        Box::new(ReplicationConfigurationContext::default()),
-                    )
-                    .expect("create a replicator");
+                    let replicator = Replicator::new(config(&source, &target), Box::default())
+                        .expect("create a replicator");
                     drop(replicator);
                 }
                 drop((source, target));

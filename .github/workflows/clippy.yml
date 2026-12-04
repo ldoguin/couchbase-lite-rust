@@ -34,4 +34,5 @@ jobs:
         shell: bash
         run: |
           # shellcheck disable=SC2046
-          cargo clippy --color always ${{ matrix.cargo_flags }}
+          # Warnings fail the job, tests and examples included
+          cargo clippy --all-targets --color always ${{ matrix.cargo_flags }} -- -D warnings

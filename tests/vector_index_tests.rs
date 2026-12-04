@@ -1,3 +1,6 @@
+// Everything here is enterprise-only: the file is empty in the community edition
+#![cfg(feature = "enterprise")]
+
 extern crate couchbase_lite;
 use self::couchbase_lite::*;
 

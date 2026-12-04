@@ -114,6 +114,38 @@ fn copy_file() {
     }
 }
 
+/// A directory whose name isn't valid UTF-8 (Couchbase Lite only handles UTF-8 paths).
+fn non_utf8_directory() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0x61, 0xD800]).into()
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(&[0x66, 0xff]).into()
+    }
+}
+
+// These used to panic on `to_str().unwrap()`
+#[test]
+fn non_utf8_paths_are_errors_not_panics() {
+    let dir = non_utf8_directory();
+    assert!(dir.to_str().is_none(), "the test path must not be UTF-8");
+
+    assert!(!Database::exists("x", &dir));
+    assert!(Database::delete_file("x", &dir).is_err());
+
+    let cfg = DatabaseConfiguration {
+        directory: dir.as_path(),
+        #[cfg(feature = "enterprise")]
+        encryption_key: None,
+    };
+    assert!(Database::open("x", Some(cfg.clone())).is_err());
+    assert!(Database::copy_file("from", "x", Some(cfg)).is_err());
+}
+
 #[test]
 fn in_transaction() {
     utils::with_db(|db| {

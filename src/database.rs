@@ -179,7 +179,13 @@ impl Database {
         unsafe {
             if let Some(cfg) = config {
                 let mut c_config: CBLDatabaseConfiguration = CBLDatabaseConfiguration_Default();
-                c_config.directory = from_str(cfg.directory.to_str().unwrap()).get_ref();
+                // `from_str` borrows: `cfg.directory` stays alive until `_open` returns
+                c_config.directory = from_str(
+                    cfg.directory
+                        .to_str()
+                        .ok_or(Error::cbl_error(CouchbaseLiteError::InvalidParameter))?,
+                )
+                .get_ref();
                 #[cfg(feature = "enterprise")]
                 if let Some(encryption_key) = cfg.encryption_key {
                     c_config.encryptionKey = *encryption_key.get_ref();
@@ -207,12 +213,11 @@ impl Database {
 
     /// Returns true if a database with the given name exists in the given directory.
     pub fn exists<P: AsRef<Path>>(name: &str, in_directory: P) -> bool {
-        unsafe {
-            CBL_DatabaseExists(
-                from_str(name).get_ref(),
-                from_str(in_directory.as_ref().to_str().unwrap()).get_ref(),
-            )
-        }
+        // Couchbase Lite only handles UTF-8 paths: a directory that isn't can't contain one
+        let Some(directory) = in_directory.as_ref().to_str() else {
+            return false;
+        };
+        unsafe { CBL_DatabaseExists(from_str(name).get_ref(), from_str(directory).get_ref()) }
     }
 
     /// Copies a database file to a new location, and assigns it a new internal UUID to distinguish
@@ -222,25 +227,28 @@ impl Database {
         new_db_name: &str,
         config: Option<DatabaseConfiguration>,
     ) -> Result<()> {
-        let config = config
+        // The C configuration points into `config.directory` (`from_str` borrows), so `config`
+        // must stay alive until the copy is done: don't consume it.
+        let directory = config
+            .as_ref()
             .map(|cfg| {
-                let mut c_config: CBLDatabaseConfiguration =
-                    unsafe { CBLDatabaseConfiguration_Default() };
-
-                c_config.directory = from_str(
-                    cfg.directory
-                        .to_str()
-                        .ok_or(Error::cbl_error(CouchbaseLiteError::InvalidParameter))?,
-                )
-                .get_ref();
-
-                #[cfg(feature = "enterprise")]
-                if let Some(encryption_key) = cfg.encryption_key {
-                    c_config.encryptionKey = unsafe { *encryption_key.get_ref() };
-                }
-                Ok(c_config)
+                cfg.directory
+                    .to_str()
+                    .ok_or(Error::cbl_error(CouchbaseLiteError::InvalidParameter))
             })
             .transpose()?;
+        let config = config.as_ref().zip(directory).map(|(cfg, directory)| {
+            let mut c_config: CBLDatabaseConfiguration =
+                unsafe { CBLDatabaseConfiguration_Default() };
+            c_config.directory = from_str(directory).get_ref();
+            #[cfg(feature = "enterprise")]
+            if let Some(encryption_key) = &cfg.encryption_key {
+                c_config.encryptionKey = unsafe { *encryption_key.get_ref() };
+            }
+            #[cfg(not(feature = "enterprise"))]
+            let _ = cfg;
+            c_config
+        });
 
         let config_param = config
             .as_ref()
@@ -268,11 +276,15 @@ impl Database {
 
     /// Deletes a database file. If the database file is open, an error is returned.
     pub fn delete_file<P: AsRef<Path>>(name: &str, in_directory: P) -> Result<bool> {
+        let directory = in_directory
+            .as_ref()
+            .to_str()
+            .ok_or(Error::cbl_error(CouchbaseLiteError::InvalidParameter))?;
         unsafe {
             let mut error = CBLError::default();
             if CBL_DeleteDatabase(
                 from_str(name).get_ref(),
-                from_str(in_directory.as_ref().to_str().unwrap()).get_ref(),
+                from_str(directory).get_ref(),
                 &mut error,
             ) {
                 Ok(true)
