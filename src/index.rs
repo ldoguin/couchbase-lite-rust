@@ -188,7 +188,13 @@ impl FullTextIndexConfiguration {
                 expressionLanguage: query_language as u32,
                 expressions: expressions_s.get_ref(),
                 ignoreAccents: ignore_accents,
-                language: language_s.get_ref(),
+                // "No language" is a null slice: an empty one makes Couchbase Lite log a warning
+                // about stemming for the language code ''
+                language: if language.is_some() {
+                    language_s.get_ref()
+                } else {
+                    crate::slice::NULL_SLICE
+                },
                 where_: where_s.get_ref(),
             },
             _expressions: expressions_s,
