@@ -15,9 +15,6 @@
 // limitations under the License.
 //
 
-//#![allow(unused_imports)]
-//#![allow(dead_code)]
-
 #![allow(clippy::missing_safety_doc)]
 #![allow(clippy::must_use_candidate)]
 #![allow(clippy::wrong_self_convention)]

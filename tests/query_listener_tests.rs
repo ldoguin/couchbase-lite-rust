@@ -163,3 +163,15 @@ fn query_copy_current_results_matches_execute() {
         drop(listener);
     });
 }
+
+#[test]
+fn query_compile_reports_the_error_position() {
+    utils::with_db(|db| {
+        let err = match Query::compile(db, QueryLanguage::N1QL, "SELECT * FORM _") {
+            Ok(_) => panic!("the query must not compile"),
+            Err(e) => e,
+        };
+        assert!(err.position.is_some(), "no position in {err}");
+        assert!(Query::new(db, QueryLanguage::N1QL, "SELECT * FORM _").is_err());
+    });
+}

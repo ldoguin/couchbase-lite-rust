@@ -57,6 +57,25 @@ unsafe extern "C" fn c_query_change_listener(
     })
 }
 
+/// Why a query failed to compile, and where in the query string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryCompileError {
+    pub error: Error,
+    /// Byte offset of the problem in the query string, when Couchbase Lite reports one.
+    pub position: Option<usize>,
+}
+
+impl std::fmt::Display for QueryCompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.position {
+            Some(pos) => write!(f, "{} (at byte {pos})", self.error),
+            None => self.error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for QueryCompileError {}
+
 /** A compiled database query. */
 pub struct Query {
     cbl_ref: *mut CBLQuery,
@@ -76,8 +95,17 @@ impl Query {
     with only some values different, create one query with placeholder parameter(s), and substitute
     the desired value(s) with `set_parameters` before each time you run the query. */
     pub fn new(db: &Database, language: QueryLanguage, str: &str) -> Result<Self> {
+        Self::compile(db, language, str).map_err(|e| e.error)
+    }
+
+    /** Like [`Query::new`], but a failure also says where in the query string the problem is. */
+    pub fn compile(
+        db: &Database,
+        language: QueryLanguage,
+        str: &str,
+    ) -> std::result::Result<Self, QueryCompileError> {
         unsafe {
-            let mut pos: i32 = 0;
+            let mut pos: i32 = -1;
             let mut err = CBLError::default();
             let q = CBLDatabase_CreateQuery(
                 db.get_ref(),
@@ -87,8 +115,11 @@ impl Query {
                 &mut err,
             );
             if q.is_null() {
-                // TODO: Return the error pos somehow
-                return failure(err);
+                let error = failure::<Self>(err).err().unwrap_or_default();
+                return Err(QueryCompileError {
+                    error,
+                    position: usize::try_from(pos).ok(),
+                });
             }
 
             Ok(Self::take_ownership(q))
@@ -253,7 +284,7 @@ impl ResultSet {
     This is a "lending" iterator: the row's values live in the result set's current position, so
     a `Row` (and the values read from it) borrows the result set, and is gone before the next
     call to `next_row`. To keep data from a row, copy it out, or use [`Row::as_dict`] followed by
-    `mutable_copy` (or [`crate::from_value`] with the `serde` feature).
+    `mutable_copy` (or `crate::from_value` with the `serde` feature).
 
     ```ignore
     while let Some(row) = results.next_row() {

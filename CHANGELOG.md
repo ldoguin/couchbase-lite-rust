@@ -9,6 +9,11 @@
   Until the struct gets a constructor, every struct literal that names these fields warns; add
   `#[allow(deprecated)]` where you build it.
 
+### Added
+
+- `Query::compile`: like `Query::new`, but the `QueryCompileError` also carries the byte position of the
+  problem in the query string.
+
 ### Changed
 
 - Reading or writing a blob stream now reports the closest `std::io::ErrorKind` (`NotFound`,
