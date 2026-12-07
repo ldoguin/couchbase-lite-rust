@@ -383,12 +383,149 @@ where
     let mut error = CBLError::default();
     let n = func(&mut error);
     if n < 0 {
-        // TODO: Better error mapping!
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            Error::new(&error),
-        ));
+        let error = Error::new(&error);
+        // The Couchbase Lite error is kept inside: only the kind is mapped
+        return Err(std::io::Error::new(error.io_kind(), error));
     }
     #[allow(clippy::cast_sign_loss)]
     Ok(n as usize)
+}
+
+impl Error {
+    /// The `std::io::ErrorKind` that is closest to this error: what code that reads or writes a blob
+    /// matches on (`NotFound`, `PermissionDenied`, `InvalidData`...). Anything with no close kind is
+    /// `Other`; the error itself says what happened.
+    pub(crate) fn io_kind(&self) -> std::io::ErrorKind {
+        use std::io::ErrorKind;
+        match self.code {
+            ErrorCode::CouchbaseLite(code) => match code {
+                CouchbaseLiteError::NotFound => ErrorKind::NotFound,
+                CouchbaseLiteError::NotWriteable => ErrorKind::PermissionDenied,
+                CouchbaseLiteError::CorruptRevisionData
+                | CouchbaseLiteError::CorruptData
+                | CouchbaseLiteError::NotADatabaseFile
+                | CouchbaseLiteError::WrongFormat
+                | CouchbaseLiteError::Crypto => ErrorKind::InvalidData,
+                CouchbaseLiteError::InvalidParameter
+                | CouchbaseLiteError::BadDocID
+                | CouchbaseLiteError::BadRevisionID => ErrorKind::InvalidInput,
+                CouchbaseLiteError::Busy => ErrorKind::ResourceBusy,
+                CouchbaseLiteError::MemoryError => ErrorKind::OutOfMemory,
+                CouchbaseLiteError::Unimplemented
+                | CouchbaseLiteError::Unsupported
+                | CouchbaseLiteError::UnsupportedEncryption => ErrorKind::Unsupported,
+                _ => ErrorKind::Other,
+            },
+            // The errno values that mean the same on Linux, macOS and Windows
+            ErrorCode::POSIX(errno) => match errno {
+                1 | 13 => ErrorKind::PermissionDenied, // EPERM, EACCES
+                2 => ErrorKind::NotFound,              // ENOENT
+                4 => ErrorKind::Interrupted,           // EINTR
+                11 => ErrorKind::WouldBlock,           // EAGAIN
+                16 => ErrorKind::ResourceBusy,         // EBUSY
+                17 => ErrorKind::AlreadyExists,        // EEXIST
+                22 => ErrorKind::InvalidInput,         // EINVAL
+                28 => ErrorKind::StorageFull,          // ENOSPC
+                32 => ErrorKind::BrokenPipe,           // EPIPE
+                _ => ErrorKind::Other,
+            },
+            ErrorCode::Fleece(_) => ErrorKind::InvalidData,
+            ErrorCode::SQLite(_) | ErrorCode::Network(_) | ErrorCode::WebSocket(_) => {
+                ErrorKind::Other
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    fn kind_of(code: ErrorCode) -> ErrorKind {
+        Error {
+            code,
+            internal_info: None,
+        }
+        .io_kind()
+    }
+
+    #[test]
+    fn couchbase_lite_errors_map_to_the_closest_io_kind() {
+        use CouchbaseLiteError as E;
+        for (code, expected) in [
+            (E::NotFound, ErrorKind::NotFound),
+            (E::NotWriteable, ErrorKind::PermissionDenied),
+            (E::CorruptData, ErrorKind::InvalidData),
+            (E::CorruptRevisionData, ErrorKind::InvalidData),
+            (E::Crypto, ErrorKind::InvalidData),
+            (E::InvalidParameter, ErrorKind::InvalidInput),
+            (E::Busy, ErrorKind::ResourceBusy),
+            (E::MemoryError, ErrorKind::OutOfMemory),
+            (E::Unsupported, ErrorKind::Unsupported),
+            // no close kind
+            (E::IOError, ErrorKind::Other),
+            (E::AssertionFailed, ErrorKind::Other),
+            (E::UntranslatableError, ErrorKind::Other),
+        ] {
+            assert_eq!(
+                kind_of(ErrorCode::CouchbaseLite(code)),
+                expected,
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn posix_errors_map_by_errno() {
+        for (errno, expected) in [
+            (2, ErrorKind::NotFound),
+            (13, ErrorKind::PermissionDenied),
+            (17, ErrorKind::AlreadyExists),
+            (28, ErrorKind::StorageFull),
+            (32, ErrorKind::BrokenPipe),
+            (9999, ErrorKind::Other),
+        ] {
+            assert_eq!(kind_of(ErrorCode::POSIX(errno)), expected, "errno {errno}");
+        }
+        assert_eq!(
+            kind_of(ErrorCode::Fleece(FleeceError::InvalidData)),
+            ErrorKind::InvalidData
+        );
+    }
+
+    // What a caller sees when a blob read or write fails: the kind says what went wrong, and the
+    // Couchbase Lite error is still the source (it used to be NotFound whatever happened)
+    #[test]
+    fn check_io_keeps_the_error_and_maps_its_kind() {
+        let cbl = |code: ErrorCode| {
+            Error {
+                code,
+                internal_info: None,
+            }
+            .as_cbl_error()
+        };
+        let disk_full = cbl(ErrorCode::POSIX(28));
+        let failure = check_io(|err| {
+            unsafe { *err = disk_full };
+            -1
+        })
+        .unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::StorageFull);
+        let source = failure
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<Error>())
+            .expect("the Couchbase Lite error is the source");
+        assert_eq!(source.code, ErrorCode::POSIX(28));
+
+        let corrupt = cbl(ErrorCode::CouchbaseLite(CouchbaseLiteError::CorruptData));
+        let failure = check_io(|err| {
+            unsafe { *err = corrupt };
+            -1
+        })
+        .unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::InvalidData);
+
+        assert_eq!(check_io(|_| 7).unwrap(), 7);
+    }
 }

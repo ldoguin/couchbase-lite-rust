@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 pub mod utils;
 
+#[allow(deprecated)] // ReplicatorConfiguration::database, channels and document_ids: the struct must name them
 fn config(source: &Database, target: &Database) -> ReplicatorConfiguration {
     ReplicatorConfiguration {
         database: None,

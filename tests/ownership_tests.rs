@@ -91,6 +91,7 @@ fn authenticator_clones_keep_their_credentials_and_hide_secrets() {
 // A cloned local-database endpoint is a working endpoint: replicate through it.
 #[test]
 #[cfg(feature = "enterprise")]
+#[allow(deprecated)] // ReplicatorConfiguration::database, channels and document_ids: the struct must name them
 fn replication_through_a_cloned_local_database_endpoint() {
     use std::collections::HashMap;
 

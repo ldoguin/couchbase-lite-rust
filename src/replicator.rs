@@ -1076,13 +1076,18 @@ fn c_collection_property_decryptor_inner(
 
 #[derive(Default)]
 pub struct ReplicationConfigurationContext {
-    pub push_filter: Option<ReplicationFilter>, // TODO: deprecated
-    pub pull_filter: Option<ReplicationFilter>, // TODO: deprecated
-    pub conflict_resolver: Option<ConflictResolver>, // TODO: deprecated
+    /// Applies to every collection that has no `push_filter` of its own.
+    pub push_filter: Option<ReplicationFilter>,
+    /// Applies to every collection that has no `pull_filter` of its own.
+    pub pull_filter: Option<ReplicationFilter>,
+    /// Applies to every collection that has no `conflict_resolver` of its own.
+    pub conflict_resolver: Option<ConflictResolver>,
+    /// The `documentPropertyEncryptor` of the C replicator configuration.
     #[cfg(feature = "enterprise")]
-    pub default_collection_property_encryptor: Option<DefaultCollectionPropertyEncryptor>, // TODO: deprecated
+    pub default_collection_property_encryptor: Option<DefaultCollectionPropertyEncryptor>,
+    /// The `documentPropertyDecryptor` of the C replicator configuration.
     #[cfg(feature = "enterprise")]
-    pub default_collection_property_decryptor: Option<DefaultCollectionPropertyDecryptor>, // TODO: deprecated
+    pub default_collection_property_decryptor: Option<DefaultCollectionPropertyDecryptor>,
     #[cfg(feature = "enterprise")]
     pub collection_property_encryptor: Option<CollectionPropertyEncryptor>,
     #[cfg(feature = "enterprise")]
@@ -1135,11 +1140,13 @@ impl ReplicationCollection {
 
 /** The configuration of a replicator. */
 pub struct ReplicatorConfiguration {
-    // TODO: deprecated
+    #[deprecated(
+        note = "use `collections`: Couchbase Lite 4 configures each collection on its own"
+    )]
     pub database: Option<Database>, // The database to replicate. When setting the database, ONLY the default collection will be used for replication.
-    pub endpoint: Endpoint,         // The address of the other database to replicate with
+    pub endpoint: Endpoint, // The address of the other database to replicate with
     pub replicator_type: ReplicatorType, // Push, pull or both
-    pub continuous: bool,           // Continuous replication?
+    pub continuous: bool,   // Continuous replication?
     //-- Auto Purge:
     /**
     If auto purge is active, then the library will automatically purge any documents that the replicating
@@ -1164,9 +1171,9 @@ pub struct ReplicatorConfiguration {
     pub pinned_server_certificate: Option<Vec<u8>>, // An X.509 cert to "pin" TLS connections to (PEM or DER)
     pub trusted_root_certificates: Option<Vec<u8>>, // Set of anchor certs (PEM format)
     //-- Filtering:
-    // TODO: deprecated
+    #[deprecated(note = "use `ReplicationCollection::channels` in `collections`")]
     pub channels: MutableArray, // Optional set of channels to pull from
-    // TODO: deprecated
+    #[deprecated(note = "use `ReplicationCollection::document_ids` in `collections`")]
     pub document_ids: MutableArray, // Optional set of document IDs to replicate
     pub collections: Option<Vec<ReplicationCollection>>, // The collections to replicate with the target's endpoint (Required if the database is not set).
     //-- Advanced HTTP settings:

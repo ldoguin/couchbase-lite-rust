@@ -1,4 +1,16 @@
-// This example reproduces a ticket with the database-level document methods
+// Auto-purge, against a real Sync Gateway.
+//
+// A continuous push and pull replicator runs for a user who can only see `channel1`.
+//  1. doc1 is created in `channel1` and doc2 in `channel2`, a channel the user cannot see: after 10
+//     seconds both are still in the local database (the assert on doc2 documents a behaviour that looks
+//     surprising: a document pushed to a channel the user cannot access is not purged).
+//  2. doc1 is moved to `channel2`: the user loses access to it, and after 10 more seconds it is purged
+//     from the local database, which is what auto-purge is for.
+//
+// It was written to reproduce Couchbase support ticket 70596. It needs the Sync Gateway of
+// `examples/docker-conf` (see examples/README.md), takes about 25 seconds, and still uses the
+// deprecated database-level document methods, hence the allow below. It is not run by CI.
+
 #![allow(deprecated)]
 
 mod utils;
@@ -29,8 +41,7 @@ fn main() {
 
     std::thread::sleep(std::time::Duration::from_secs(3));
 
-    // Auto-purge test scenario from support ticket https://support.couchbase.com/hc/en-us/requests/70596?page=1
-    // Testing if documents pushed to inaccessible channels get auto-purged
+    // Do documents pushed to inaccessible channels get auto-purged?
     create_doc(&mut db, "doc1", "channel1");
     create_doc(&mut db, "doc2", "channel2");
 

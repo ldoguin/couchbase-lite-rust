@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Deprecated
+
+- `ReplicatorConfiguration::database`, `channels` and `document_ids`: Couchbase Lite 4 configures each
+  collection on its own. Use `collections` with `ReplicationCollection::channels` and `document_ids`.
+  Until the struct gets a constructor, every struct literal that names these fields warns; add
+  `#[allow(deprecated)]` where you build it.
+
+### Changed
+
+- Reading or writing a blob stream now reports the closest `std::io::ErrorKind` (`NotFound`,
+  `PermissionDenied`, `StorageFull`, `ResourceBusy`, `InvalidInput`...) instead of always `NotFound`. The
+  Couchbase Lite error stays available as the source of the `std::io::Error`.
+- The `examples/ticket_70596.rs` example is now `examples/auto_purge.rs`, with a header that explains the
+  scenario.
+
 ## 4.1.3-1 - 2026-11-30
 
 A large release: a safer, more idiomatic API (several breaking changes) and a number of memory-safety

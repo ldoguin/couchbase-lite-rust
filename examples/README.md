@@ -44,11 +44,12 @@ $ curl -XPUT -v "http://localhost:4985/my-db/" -H 'Content-Type: application/jso
 
 ## Running an example
 
-As of now, there is only one example: `ticket_70596`.
+As of now, there is only one example: `auto_purge`. It checks which documents a replicator purges
+from the local database when a user loses access to them (it reproduces Couchbase support ticket 70596).
 
 It can be run with the following command:
 ```shell
-$ cargo run --features=enterprise --example ticket_70596
+$ cargo run --features=enterprise --example auto_purge
 ```
 
 There are utility functions available to interact with the Sync Gateway or Couchbase Server, feel free to add more if needed.

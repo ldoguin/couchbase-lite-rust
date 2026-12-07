@@ -173,6 +173,7 @@ impl Default for ReplicationTestConfiguration {
 }
 
 #[cfg(feature = "enterprise")]
+#[allow(deprecated)] // ReplicatorConfiguration::database, channels and document_ids: the struct must name them
 fn generate_replication_configuration(
     local_db: &Database,
     central_db: &Database,

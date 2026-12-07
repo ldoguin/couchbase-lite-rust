@@ -41,6 +41,7 @@ fn has_doc(db: &Database, id: &str) -> bool {
 
 /// Build a `ReplicatorConfiguration` that connects `peer` to `url` (the listener).
 /// TLS is disabled so we can use plain `ws://`.
+#[allow(deprecated)] // ReplicatorConfiguration::database, channels and document_ids: the struct must name them
 fn peer_config(peer: &Database, url: &str) -> ReplicatorConfiguration {
     let endpoint = Endpoint::new_with_url(url).unwrap_or_else(|e| panic!("endpoint {url}: {e}"));
     ReplicatorConfiguration {

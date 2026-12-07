@@ -26,6 +26,7 @@ fn open(dir: &tempdir::TempDir, name: &str) -> Database {
     .unwrap()
 }
 
+#[allow(deprecated)] // ReplicatorConfiguration::database, channels and document_ids: the struct must name them
 fn replicator(
     _source: &Database,
     target: &Database,
